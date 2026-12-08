@@ -26,6 +26,12 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalFocusManager
 
@@ -95,6 +101,8 @@ class MainActivity : ComponentActivity() {
     private var ready by mutableStateOf(false)
     private var waiting by mutableStateOf(false)
     private var terminalOpen by mutableStateOf(false)
+    private var previewOpen by mutableStateOf(false)
+    private val prompt get() = root.absolutePath + " $ "
     private var runtimeStatus by mutableStateOf("Idle")
     private var preview by mutableStateOf("https://preview.invalid/index.html")
     private var revision by mutableIntStateOf(0)
@@ -228,12 +236,12 @@ class MainActivity : ComponentActivity() {
         }catch(t:Exception){busy=false;append(t.message.orEmpty()+"\n")}
     }
     private fun showStatic(path:String) {
-        try{saveAll();require(safeFile(path).isFile);preview="https://preview.invalid/"+path.split('/').joinToString("/"){Uri.encode(it)};revision++;screen="Preview"}
+        try{saveAll();require(safeFile(path).isFile);preview="https://preview.invalid/"+path.split('/').joinToString("/"){Uri.encode(it)};revision++;previewOpen=true}
         catch(t:Exception){append(t.message.orEmpty()+"\n");screen="Editor";terminalOpen=true}
     }
     private fun runSelected() {
         when(extension(selected)) {
-            "py" -> {if(!busy){output="";append("$ python $selected\n");start(selected)}}
+            "py" -> {if(!busy){output="";append(prompt+"python $selected\n");start(selected)}}
             "html","htm" -> showStatic(selected)
             "css","js","mjs" -> {
                 val entry=files.firstOrNull{!it.second&&it.first=="index.html"}?:files.firstOrNull{!it.second&&extension(it.first) in listOf("html","htm")}
@@ -247,7 +255,7 @@ class MainActivity : ComponentActivity() {
         if(waiting){append(raw+"\n");send(2,Bundle().apply{putString("input",raw)});waiting=false;return}
         if(cmd.isEmpty())return
         if(cmd=="clear"){output="";return}
-        append("$ "+cmd+"\n")
+        append(prompt+cmd+"\n")
         when {
             cmd=="help" -> append("python <file.py> | python --version | pip install <package> | pip install -r requirements.txt | pip list | ls | pwd | clear\n")
             cmd=="pwd" -> append(root.absolutePath+"\n")
@@ -261,7 +269,7 @@ class MainActivity : ComponentActivity() {
     private fun localPreview(url:String) {
         val uri=Uri.parse(url)
         if(uri.scheme=="http"&&uri.host in listOf("127.0.0.1","localhost")&&uri.port in 1..65535&&uri.userInfo==null){
-            preview=url;revision++;screen="Preview"
+            preview=url;revision++;previewOpen=true
         }else append("Use http://127.0.0.1:PORT or http://localhost:PORT\n")
     }
     override fun onCreate(state:Bundle?) {
@@ -339,6 +347,7 @@ class MainActivity : ComponentActivity() {
                     TextButton(onClick={stopRun()},enabled=busy){Text("■ Stop")}
                     Box{TextButton(onClick={menu=true}){Text("⋮",fontSize=20.sp)}
                         DropdownMenu(expanded=menu,onDismissRequest={menu=false}){
+                            DropdownMenuItem(text={Text("Localhost preview")},onClick={menu=false;dialog="Local URL";value=address;error=""})
                             DropdownMenuItem(text={Text("New project")},enabled=!busy,onClick={menu=false;dialog="Project";value="";error=""})
                             DropdownMenuItem(text={Text("Switch project")},enabled=!busy,onClick={menu=false;dialog="Switch"})
                             DropdownMenuItem(text={Text("Import folder")},enabled=!busy,onClick={menu=false;folder.launch(null)})
@@ -378,6 +387,7 @@ class MainActivity : ComponentActivity() {
                         else{
                             val path=selected
                             val current=buffers[path]?:TextFieldValue("")
+                            val requester=remember(path){FocusRequester()}
                             val scroll=rememberScrollState()
                             BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()){
                             val editorHeight=(maxHeight-22.dp).coerceAtLeast(0.dp)
@@ -391,7 +401,7 @@ class MainActivity : ComponentActivity() {
                                         val indent=previous.takeWhile{it==' '||it=='\t'}+if(previous.trimEnd().endsWith(":")&&language(path)=="Python")"    " else ""
                                         buffers[path]=next.copy(text=next.text.substring(0,pos)+indent+next.text.substring(pos),selection=TextRange(pos+indent.length))
                                     }else buffers[path]=next
-                                },modifier=Modifier.weight(1f).heightIn(min=editorHeight).padding(end=10.dp),textStyle=monospace,cursorBrush=SolidColor(accent),visualTransformation=remember(path){highlighter(path)},decorationBox={inner->Box(Modifier.fillMaxWidth().heightIn(min=editorHeight)){inner()}})
+                                },modifier=Modifier.weight(1f).heightIn(min=editorHeight).focusRequester(requester).padding(end=10.dp),textStyle=monospace,cursorBrush=SolidColor(accent),visualTransformation=remember(path){highlighter(path)},decorationBox={inner->Box(Modifier.fillMaxWidth().heightIn(min=editorHeight)){Box(Modifier.matchParentSize().pointerInput(path){detectTapGestures{buffers[path]?.let{buffers[path]=it.copy(selection=TextRange(it.text.length))};requester.requestFocus();keyboard?.show()}});inner()}})
                             }
                             }
                             Row(Modifier.fillMaxWidth().background(surface).horizontalScroll(rememberScrollState())){
@@ -402,22 +412,10 @@ class MainActivity : ComponentActivity() {
                                     }.padding(horizontal=12.dp,vertical=10.dp),fontFamily=FontFamily.Monospace,fontSize=13.sp)
                                 }
                             }
-                            Text(language(path)+"  •  "+path,Modifier.padding(6.dp),color=muted,fontSize=11.sp,maxLines=1)
+                            Text(project+"/"+path+"  •  "+language(path),Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(6.dp),color=muted,fontSize=11.sp,maxLines=1)
                         }
                     }
-                    else -> Column(Modifier.weight(1f).fillMaxWidth()){
-                        Row(Modifier.fillMaxWidth().padding(horizontal=8.dp),verticalAlignment=Alignment.CenterVertically){
-                            TextButton(onClick={val entry=files.firstOrNull{!it.second&&it.first=="index.html"}?:files.firstOrNull{!it.second&&extension(it.first) in listOf("html","htm")};entry?.let{showStatic(it.first)}}){Text("HTML")}
-                            TextButton(onClick={try{saveAll();revision++}catch(_:Exception){}}){Text("Reload")}
-                            TextButton(onClick={dialog="Local URL";value=address;error=""}){Text("Localhost")}
-                        }
-                        Text(preview,Modifier.padding(horizontal=12.dp,vertical=4.dp),fontSize=11.sp,color=muted,maxLines=1,overflow=TextOverflow.Ellipsis)
-                        key(project,revision,preview){
-                            var web by remember{mutableStateOf<WebView?>(null)}
-                            AndroidView(factory={ctx->ProjectPreview(ctx,root){line->append(line+"\n")}.also{web=it;it.loadUrl(preview)}},modifier=Modifier.weight(1f).fillMaxWidth())
-                            DisposableEffect(Unit){onDispose{web?.stopLoading();web?.destroy()}}
-                        }
-                    }
+                    else -> Spacer(Modifier.weight(1f))
                 }
                 if(screen=="Editor"){
                     HorizontalDivider(color=surface)
@@ -427,6 +425,7 @@ class MainActivity : ComponentActivity() {
                         TextButton(onClick={output=""}){Text("Clear",fontSize=12.sp)}
                     }
                     if(terminalOpen){
+                        Text(root.absolutePath,Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal=10.dp,vertical=3.dp),fontSize=10.sp,color=muted,maxLines=1)
                         Box(Modifier.fillMaxWidth().weight(0.35f).padding(10.dp)){
                             val scroll=rememberScrollState()
                             Column(Modifier.fillMaxSize().verticalScroll(scroll)){
@@ -443,10 +442,27 @@ class MainActivity : ComponentActivity() {
                 }
                 HorizontalDivider(color=surface)
                 Row(Modifier.fillMaxWidth().height(48.dp),verticalAlignment=Alignment.CenterVertically){
-                    listOf("Files","Editor","Preview").forEach{s->
+                    listOf("Files","Editor").forEach{s->
                         Column(Modifier.weight(1f).fillMaxHeight().clickable{screen=s},horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.Center){
                             Text(s,color=if(screen==s)accent else muted,fontSize=13.sp,fontWeight=if(screen==s)FontWeight.SemiBold else FontWeight.Normal)
                             Spacer(Modifier.height(4.dp));Box(Modifier.width(18.dp).height(2.dp).background(if(screen==s)accent else Color.Transparent))
+                        }
+                    }
+                }
+            }
+            if(previewOpen){
+                Dialog(onDismissRequest={previewOpen=false},properties=DialogProperties(usePlatformDefaultWidth=false,decorFitsSystemWindows=false)){
+                    Column(Modifier.fillMaxSize().background(background).safeDrawingPadding()){
+                        Row(Modifier.fillMaxWidth().height(48.dp).padding(horizontal=8.dp),verticalAlignment=Alignment.CenterVertically){
+                            Text("Web preview",Modifier.weight(1f),fontSize=16.sp)
+                            TextButton(onClick={revision++}){Text("Reload")}
+                            TextButton(onClick={previewOpen=false}){Text("Close")}
+                        }
+                        Text(preview,Modifier.padding(horizontal=12.dp,vertical=4.dp),fontSize=11.sp,color=muted,maxLines=1,overflow=TextOverflow.Ellipsis)
+                        key(project,revision,preview){
+                            var web by remember{mutableStateOf<WebView?>(null)}
+                            AndroidView(factory={ctx->ProjectPreview(ctx,root){line->append(line+"\n")}.also{web=it;it.loadUrl(preview)}},modifier=Modifier.weight(1f).fillMaxWidth())
+                            DisposableEffect(Unit){onDispose{web?.stopLoading();web?.destroy()}}
                         }
                     }
                 }
