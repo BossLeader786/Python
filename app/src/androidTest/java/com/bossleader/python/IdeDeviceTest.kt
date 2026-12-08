@@ -7,6 +7,7 @@ import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.bossleader.python.editor.EditorBuffer
+import com.bossleader.python.editor.IdeEditor
 import com.bossleader.python.editor.LanguageServices
 import com.bossleader.python.preview.PreviewServer
 import com.bossleader.python.preview.Resolution
@@ -129,6 +130,16 @@ class IdeDeviceTest {
                 val expected = source.substring(0, 9) + "X" + source.substring(9)
                 await { getEditor()?.let { onMain { it.text.toString() == expected } } == true }
                 assertEquals(expected, store.read(path))
+                val restored = getEditor() as IdeEditor
+                onMain {
+                    restored.virtualCtrl = true
+                    val connection = restored.onCreateInputConnection(android.view.inputmethod.EditorInfo())!!
+                    if (android.os.Build.VERSION.SDK_INT >= 33) connection.commitText("a", 1, null)
+                    else connection.commitText("a", 1)
+                    assertTrue(restored.cursor.isSelected)
+                    assertFalse(restored.virtualCtrl)
+                    assertEquals(expected, restored.text.toString())
+                }
             }
         } finally {
             path.delete()

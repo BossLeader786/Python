@@ -6,6 +6,8 @@ import android.view.KeyEvent
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputConnection
 import android.view.inputmethod.InputConnectionWrapper
+import android.view.inputmethod.TextAttribute
+import androidx.annotation.RequiresApi
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -96,7 +98,7 @@ internal class IdeEditor(context: Context, private val shortcut: (Char) -> Boole
     override fun onCreateInputConnection(outAttrs: EditorInfo): InputConnection? {
         val original = super.onCreateInputConnection(outAttrs) ?: return null
         return object : InputConnectionWrapper(original, false) {
-            override fun setComposingText(text: CharSequence?, newCursorPosition: Int): Boolean {
+            private fun handleComposition(text: CharSequence?): Boolean {
                 val key = text?.singleOrNull()
                 if (virtualCtrl && key != null && control(key)) {
                     consumedSoftKey = key
@@ -104,19 +106,29 @@ internal class IdeEditor(context: Context, private val shortcut: (Char) -> Boole
                 }
                 if (consumedSoftKey == key && key != null) return true
                 consumedSoftKey = null
-                return super.setComposingText(text, newCursorPosition)
+                return false
             }
 
-            override fun commitText(text: CharSequence?, newCursorPosition: Int): Boolean {
+            private fun handleCommit(text: CharSequence?): Boolean {
                 val key = text?.singleOrNull()
-                if (consumedSoftKey == key && key != null) {
-                    consumedSoftKey = null
-                    return true
-                }
+                val consumed = key != null && consumedSoftKey == key
                 consumedSoftKey = null
-                if (virtualCtrl && key != null && control(key)) return true
-                return super.commitText(text, newCursorPosition)
+                return consumed || virtualCtrl && key != null && control(key)
             }
+
+            override fun setComposingText(text: CharSequence?, newCursorPosition: Int): Boolean =
+                handleComposition(text) || super.setComposingText(text, newCursorPosition)
+
+            override fun commitText(text: CharSequence?, newCursorPosition: Int): Boolean =
+                handleCommit(text) || super.commitText(text, newCursorPosition)
+
+            @RequiresApi(33)
+            override fun setComposingText(text: CharSequence, newCursorPosition: Int, textAttribute: TextAttribute?): Boolean =
+                handleComposition(text) || super.setComposingText(text, newCursorPosition, textAttribute)
+
+            @RequiresApi(33)
+            override fun commitText(text: CharSequence, newCursorPosition: Int, textAttribute: TextAttribute?): Boolean =
+                handleCommit(text) || super.commitText(text, newCursorPosition, textAttribute)
 
             override fun finishComposingText(): Boolean {
                 consumedSoftKey = null
