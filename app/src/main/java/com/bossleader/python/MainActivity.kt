@@ -26,6 +26,10 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clip
+
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.focus.FocusRequester
@@ -48,11 +52,11 @@ import java.io.File
 import org.json.JSONArray
 import android.util.Base64
 
-private val background = Color(0xFF101419)
-private val surface = Color(0xFF1A2027)
-private val foreground = Color(0xFFDCE3EA)
-private val muted = Color(0xFF8C9AA8)
-private val accent = Color(0xFF8CC8FF)
+private val background = Color(0xFF101113)
+private val surface = Color(0xFF1C1E21)
+private val foreground = Color(0xFFE4E5E7)
+private val muted = Color(0xFF92959B)
+private val accent = Color(0xFFC6E8B4)
 private val monospace = TextStyle(fontFamily=FontFamily.Monospace,fontSize=14.sp,lineHeight=22.sp,color=foreground)
 private fun extension(path:String) = path.substringAfterLast('.', "").lowercase()
 private fun language(path:String) = when(extension(path)) {
@@ -76,9 +80,9 @@ private fun highlighter(path:String): VisualTransformation {
             val v=m.value
             val c=when {
                 v.startsWith("#")||v.startsWith("//")||v.startsWith("/*")||v.startsWith("<!--") -> Color(0xFF829787)
-                v.startsWith("'")||v.startsWith("\"") -> Color(0xFFB7D88C)
-                v.first().isDigit() -> Color(0xFFF0C28D)
-                else -> Color(0xFFA9B9FA)
+                v.startsWith("'")||v.startsWith("\"") -> Color(0xFFB5D5A7)
+                v.first().isDigit() -> Color(0xFFDDBB8C)
+                else -> Color(0xFFB9C7E5)
             }
             result.addStyle(SpanStyle(color=c),m.range.first,m.range.last+1)
         }
@@ -96,6 +100,15 @@ class MainActivity : ComponentActivity() {
     private var files by mutableStateOf(listOf<Pair<String,Boolean>>())
     private var projects by mutableStateOf(listOf<String>())
     private var screen by mutableStateOf("Editor")
+    private val undo=mutableMapOf<String,ArrayDeque<TextFieldValue>>()
+    private val redo=mutableMapOf<String,ArrayDeque<TextFieldValue>>()
+    private fun edit(path:String,next:TextFieldValue){
+        val old=buffers[path]?:TextFieldValue("")
+        if(old.text!=next.text){val history=undo.getOrPut(path){ArrayDeque()};history.addLast(old.copy(composition=null));while(history.size>80)history.removeFirst();redo[path]?.clear()}
+        buffers[path]=next
+    }
+    private fun history(path:String,back:Boolean){val from=if(back)undo else redo;val to=if(back)redo else undo;val next=from[path]?.removeLastOrNull()?:return;buffers[path]?.let{to.getOrPut(path){ArrayDeque()}.addLast(it.copy(composition=null))};buffers[path]=next}
+    private fun insert(path:String,s:String){val v=buffers[path]?:return;val a=v.selection.min;val b=v.selection.max;edit(path,TextFieldValue(v.text.replaceRange(a,b,s),TextRange(a+s.length)))}
     private var output by mutableStateOf("")
     private var busy by mutableStateOf(false)
     private var ready by mutableStateOf(false)
@@ -213,7 +226,7 @@ class MainActivity : ComponentActivity() {
         if(busy)return
         require(name.isNotBlank() && name!="." && name!=".." && !name.startsWith(".") && '/' !in name && '\\' !in name)
         saveAll()
-        project=name;root.mkdirs();buffers.clear();tabs.clear();selected="";preview="https://preview.invalid/index.html";revision++;refresh()
+        project=name;root.mkdirs();buffers.clear();undo.clear();redo.clear();tabs.clear();selected="";preview="https://preview.invalid/index.html";revision++;refresh()
         getPreferences(MODE_PRIVATE).edit().putString("project",name).apply()
         files.firstOrNull{!it.second&&extension(it.first) in listOf("py","html","js","css","txt","md","json")}?.let{openFile(it.first)}
         screen="Files"
@@ -332,6 +345,12 @@ class MainActivity : ComponentActivity() {
         var command by remember{mutableStateOf("")}
         val keyboard=LocalSoftwareKeyboardController.current
         val focus=LocalFocusManager.current
+        val clipboard=LocalClipboardManager.current
+        var drawer by remember{mutableStateOf(false)}
+        var search by remember{mutableStateOf("")}
+        var searchOpen by remember{mutableStateOf(false)}
+        var symbols by remember{mutableStateOf(false)}
+        androidx.activity.compose.BackHandler(drawer){drawer=false}
         var address by remember(preview){mutableStateOf(if(preview.startsWith("http://"))preview else "http://127.0.0.1:5000")}
         val open=rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()){it?.let(::importFile)}
         val folder=rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()){it?.let(::importFolder)}
@@ -339,14 +358,18 @@ class MainActivity : ComponentActivity() {
             if(uri!=null)try{contentResolver.openOutputStream(uri)?.use{it.write((buffers[selected]?.text?:"").toByteArray())}}catch(t:Exception){append(t.message.orEmpty()+"\n")}
         }
         MaterialTheme(colorScheme=darkColorScheme(primary=accent,background=background,surface=surface,onBackground=foreground,onSurface=foreground)){
-            Column(Modifier.fillMaxSize().background(background).safeDrawingPadding().imePadding()){
+            Box(Modifier.fillMaxSize().background(background).safeDrawingPadding().imePadding()){
+            Column(Modifier.fillMaxSize()){
                 Row(Modifier.fillMaxWidth().height(52.dp).padding(horizontal=10.dp),verticalAlignment=Alignment.CenterVertically){
-                    Column(Modifier.weight(1f)){Text("Python",fontSize=18.sp,fontWeight=FontWeight.SemiBold);Text(project,fontSize=11.sp,color=muted,maxLines=1,overflow=TextOverflow.Ellipsis)}
-                    TextButton(onClick={saveOne()},enabled=selected.isNotEmpty()){Text("Save")}
-                    TextButton(onClick={focus.clearFocus();keyboard?.hide();runSelected()},enabled=selected.isNotEmpty()&&!busy){Text("▶ Run",color=accent)}
-                    TextButton(onClick={stopRun()},enabled=busy){Text("■ Stop")}
+                    TextButton(onClick={focus.clearFocus();keyboard?.hide();drawer=true}){Text("☰",fontSize=22.sp)}
+                    LanguageMark(selected)
+                    Text(selected.substringAfterLast('/').ifBlank{"Python"},Modifier.weight(1f).padding(start=8.dp),fontSize=17.sp,fontWeight=FontWeight.Medium,maxLines=1,overflow=TextOverflow.Ellipsis)
+                    TextButton(onClick={searchOpen=!searchOpen}){Text("⌕",fontSize=23.sp)}
+                    if(!busy) Button(onClick={focus.clearFocus();keyboard?.hide();runSelected()},enabled=selected.isNotEmpty(),shape=RoundedCornerShape(6.dp),colors=ButtonDefaults.buttonColors(containerColor=accent,contentColor=background),contentPadding=PaddingValues(horizontal=10.dp)){Text("▶ Run",fontSize=12.sp)}
+                    if(busy) TextButton(onClick={stopRun()}){Text("■ Stop")}
                     Box{TextButton(onClick={menu=true}){Text("⋮",fontSize=20.sp)}
                         DropdownMenu(expanded=menu,onDismissRequest={menu=false}){
+                            DropdownMenuItem(text={Text("Save")},onClick={menu=false;saveOne()})
                             DropdownMenuItem(text={Text("Localhost preview")},onClick={menu=false;dialog="Local URL";value=address;error=""})
                             DropdownMenuItem(text={Text("New project")},enabled=!busy,onClick={menu=false;dialog="Project";value="";error=""})
                             DropdownMenuItem(text={Text("Switch project")},enabled=!busy,onClick={menu=false;dialog="Switch"})
@@ -357,36 +380,24 @@ class MainActivity : ComponentActivity() {
                     }
                 }
                 HorizontalDivider(color=surface)
-                when(screen){
-                    "Files" -> Column(Modifier.weight(1f).fillMaxWidth()){
-                        Row(Modifier.fillMaxWidth().padding(horizontal=10.dp),verticalAlignment=Alignment.CenterVertically){
-                            Text("EXPLORER",Modifier.weight(1f),fontSize=11.sp,color=muted)
-                            TextButton(onClick={dialog="File";value="";error=""}){Text("+ File")}
-                            TextButton(onClick={dialog="Folder";value="";error=""}){Text("+ Folder")}
-                        }
-                        Column(Modifier.weight(1f).verticalScroll(rememberScrollState())){
-                            files.forEach{(path,isDir)->
-                                val depth=path.count{it=='/'}
-                                Row(Modifier.fillMaxWidth().clickable(enabled=!isDir){openFile(path)}.padding(start=(14+depth.coerceAtMost(8)*14).dp,end=12.dp,top=10.dp,bottom=10.dp),verticalAlignment=Alignment.CenterVertically){
-                                    Text(if(isDir)"▸" else when(extension(path)){"py"->"PY";"html","htm"->"<>";"css"->"#";"js"->"JS";else->"·"},color=accent,fontSize=12.sp,modifier=Modifier.width(30.dp))
-                                    Text(path.substringAfterLast('/'),fontSize=14.sp,color=if(path==selected)accent else foreground,modifier=Modifier.weight(1f),maxLines=1,overflow=TextOverflow.Ellipsis)
-                                }
-                            }
-                        }
-                    }
-                    "Editor" -> Column(Modifier.weight(1f).fillMaxWidth()){
+                Column(Modifier.weight(1f).fillMaxWidth()){
+
                         Row(Modifier.fillMaxWidth().background(surface).horizontalScroll(rememberScrollState())){
                             tabs.toList().forEach{path->
-                                Row(Modifier.background(if(path==selected)background else surface).height(38.dp),verticalAlignment=Alignment.CenterVertically){
+                                Row(Modifier.background(if(path==selected)Color(0xFF292D30) else background).height(38.dp).padding(start=8.dp),verticalAlignment=Alignment.CenterVertically){
+                                    LanguageMark(path)
                                     Text(path.substringAfterLast('/'),Modifier.clickable{selected=path}.padding(horizontal=12.dp),color=if(path==selected)accent else muted,fontSize=12.sp)
                                     Text("×",Modifier.clickable{try{saveAll();tabs.remove(path);buffers.remove(path);if(selected==path)selected=tabs.lastOrNull().orEmpty()}catch(t:Exception){append(t.message.orEmpty())}}.padding(8.dp),color=muted)
                                 }
                             }
                         }
-                        if(selected.isEmpty()){Box(Modifier.weight(1f).fillMaxWidth(),contentAlignment=Alignment.Center){TextButton(onClick={screen="Files"}){Text("Open a file")}}}
+                        if(selected.isEmpty()){Box(Modifier.weight(1f).fillMaxWidth(),contentAlignment=Alignment.Center){TextButton(onClick={drawer=true}){Text("Open a file")}}}
                         else{
                             val path=selected
                             val current=buffers[path]?:TextFieldValue("")
+                            val suggestions=remember(path,current.text,current.selection){completionList(path,current)}
+                            if(searchOpen){OutlinedTextField(value=search,onValueChange={search=it},singleLine=true,label={Text("Find in file")},modifier=Modifier.fillMaxWidth(),trailingIcon={TextButton(onClick={val i=current.text.indexOf(search,current.selection.max).let{if(it<0)current.text.indexOf(search)else it};if(search.isNotEmpty()&&i>=0)buffers[path]=current.copy(selection=TextRange(i,i+search.length))}){Text("Next")}})}
+                            Text(project+" / "+path,Modifier.padding(horizontal=12.dp,vertical=5.dp),fontSize=11.sp,color=muted)
                             val requester=remember(path){FocusRequester()}
                             val scroll=rememberScrollState()
                             BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()){
@@ -399,25 +410,24 @@ class MainActivity : ComponentActivity() {
                                     if(next.text.length==before.length+1 && pos>0 && next.text[pos-1]=='\n'){
                                         val previous=next.text.substring(0,pos-1).substringAfterLast('\n')
                                         val indent=previous.takeWhile{it==' '||it=='\t'}+if(previous.trimEnd().endsWith(":")&&language(path)=="Python")"    " else ""
-                                        buffers[path]=next.copy(text=next.text.substring(0,pos)+indent+next.text.substring(pos),selection=TextRange(pos+indent.length))
-                                    }else buffers[path]=next
+                                        edit(path,next.copy(text=next.text.substring(0,pos)+indent+next.text.substring(pos),selection=TextRange(pos+indent.length),composition=null))
+                                    }else edit(path,next)
                                 },modifier=Modifier.weight(1f).heightIn(min=editorHeight).focusRequester(requester).padding(end=10.dp),textStyle=monospace,cursorBrush=SolidColor(accent),visualTransformation=remember(path){highlighter(path)},decorationBox={inner->Box(Modifier.fillMaxWidth().heightIn(min=editorHeight)){Box(Modifier.matchParentSize().pointerInput(path){detectTapGestures{buffers[path]?.let{buffers[path]=it.copy(selection=TextRange(it.text.length))};requester.requestFocus();keyboard?.show()}});inner()}})
                             }
                             }
-                            Row(Modifier.fillMaxWidth().background(surface).horizontalScroll(rememberScrollState())){
+                            if(suggestions.isNotEmpty()) Row(Modifier.fillMaxWidth().background(surface).horizontalScroll(rememberScrollState()).padding(4.dp)){suggestions.forEach{item->TextButton(onClick={val v=buffers[path]?:return@TextButton;edit(path,applyCompletion(v,item))}){Text(item.label,fontSize=12.sp)}}}
+                            if(symbols) Row(Modifier.fillMaxWidth().background(surface).horizontalScroll(rememberScrollState())){
                                 listOf("Tab" to "    ","(" to "(",")" to ")","[" to "[","]" to "]","{" to "{","}" to "}","<" to "<",">" to ">","=" to "=",":" to ":","/" to "/","\"" to "\"","'" to "'").forEach{(label,insert)->
                                     Text(label,Modifier.clickable{
                                         val v=buffers[path]?:return@clickable;val a=v.selection.min;val b=v.selection.max
-                                        buffers[path]=v.copy(text=v.text.substring(0,a)+insert+v.text.substring(b),selection=TextRange(a+insert.length))
+                                        edit(path,TextFieldValue(v.text.substring(0,a)+insert+v.text.substring(b),TextRange(a+insert.length)))
                                     }.padding(horizontal=12.dp,vertical=10.dp),fontFamily=FontFamily.Monospace,fontSize=13.sp)
                                 }
                             }
-                            Text(project+"/"+path+"  •  "+language(path),Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(6.dp),color=muted,fontSize=11.sp,maxLines=1)
+                            
                         }
-                    }
-                    else -> Spacer(Modifier.weight(1f))
                 }
-                if(screen=="Editor"){
+                run {
                     HorizontalDivider(color=surface)
                     Row(Modifier.fillMaxWidth().background(surface).height(38.dp).padding(horizontal=10.dp),verticalAlignment=Alignment.CenterVertically){
                         Text(if(terminalOpen)"⌄  Terminal" else "›  Terminal",Modifier.weight(1f).clickable{terminalOpen=!terminalOpen},fontSize=13.sp,color=foreground)
@@ -441,14 +451,34 @@ class MainActivity : ComponentActivity() {
                     }
                 }
                 HorizontalDivider(color=surface)
-                Row(Modifier.fillMaxWidth().height(48.dp),verticalAlignment=Alignment.CenterVertically){
-                    listOf("Files","Editor").forEach{s->
-                        Column(Modifier.weight(1f).fillMaxHeight().clickable{screen=s},horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.Center){
-                            Text(s,color=if(screen==s)accent else muted,fontSize=13.sp,fontWeight=if(screen==s)FontWeight.SemiBold else FontWeight.Normal)
-                            Spacer(Modifier.height(4.dp));Box(Modifier.width(18.dp).height(2.dp).background(if(screen==s)accent else Color.Transparent))
-                        }
-                    }
+                val v=buffers[selected]?:TextFieldValue("")
+                val prefix=v.text.take(v.selection.start)
+                Row(Modifier.fillMaxWidth().background(surface).padding(6.dp),verticalAlignment=Alignment.CenterVertically){
+                    Text("Ln "+(prefix.count{it=='\n'}+1)+", Col "+(prefix.substringAfterLast('\n').length+1),Modifier.weight(1f),fontSize=10.sp,color=muted)
+                    Text("Spaces: 4   "+language(selected)+"   UTF-8",fontSize=10.sp,color=muted)
                 }
+                Row(Modifier.fillMaxWidth().height(44.dp),horizontalArrangement=Arrangement.SpaceEvenly,verticalAlignment=Alignment.CenterVertically){
+                    listOf("⇥","↶","↷","▢","✂","▤","+").forEachIndexed{i,label->Text(label,Modifier.clickable{
+                        val current=buffers[selected]?:return@clickable
+                        when(i){0->insert(selected,"    ");1->history(selected,true);2->history(selected,false);3->clipboard.setText(AnnotatedString(current.text.substring(current.selection.min,current.selection.max)));4->{clipboard.setText(AnnotatedString(current.text.substring(current.selection.min,current.selection.max)));insert(selected,"")};5->insert(selected,clipboard.getText()?.text.orEmpty());6->symbols=!symbols}
+                    }.padding(10.dp),fontSize=21.sp)}
+                }
+            }
+            if(drawer){
+                Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha=.55f)).clickable{drawer=false})
+                Column(Modifier.fillMaxHeight().fillMaxWidth(.84f).background(surface).padding(12.dp)){
+                    Row(verticalAlignment=Alignment.CenterVertically){Text("Explorer",Modifier.weight(1f),fontSize=20.sp,fontWeight=FontWeight.Medium);TextButton(onClick={drawer=false}){Text("×",fontSize=22.sp)}}
+                    TextButton(onClick={dialog="Switch"}){Text(project+"  ⌄")}
+                    Row(verticalAlignment=Alignment.CenterVertically){Text("FILES",Modifier.weight(1f),fontSize=11.sp,color=muted);TextButton(onClick={dialog="File";value="";error=""}){Text("+ File")};TextButton(onClick={dialog="Folder";value="";error=""}){Text("+ Folder")}}
+                    Column(Modifier.weight(1f).verticalScroll(rememberScrollState())){
+                        files.forEach{(path,isDir)->Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(4.dp)).background(if(path==selected)Color(0xFF29332A) else surface).clickable(enabled=!isDir){openFile(path);drawer=false}.padding(start=(8+path.count{it=='/'}.coerceAtMost(8)*12).dp,top=12.dp,bottom=12.dp),verticalAlignment=Alignment.CenterVertically){
+                            if(isDir)Text("▱",color=muted)else LanguageMark(path)
+                            Text(path.substringAfterLast('/'),Modifier.padding(start=10.dp),fontSize=13.sp,color=foreground)
+                        }}
+                    }
+                    TextButton(onClick={drawer=false;menu=true}){Text("Project options")}
+                }
+            }
             }
             if(previewOpen){
                 Dialog(onDismissRequest={previewOpen=false},properties=DialogProperties(usePlatformDefaultWidth=false,decorFitsSystemWindows=false)){
