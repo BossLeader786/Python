@@ -61,6 +61,7 @@ internal class StudioState(private val activity: MainActivity, private val scope
     private val editsByProject = mutableMapOf<String, MutableList<EditorBuffer>>()
     private val selectedByProject = mutableMapOf<String, EditorBuffer?>()
     private val drafts = mutableMapOf<EditorBuffer, Job>()
+    private val savedText = mutableMapOf<EditorBuffer, String>()
     private val disk = processDiskLock
     private var shellPrepared = false
     private var nextShellId = 1
@@ -190,7 +191,7 @@ internal class StudioState(private val activity: MainActivity, private val scope
                 'f' -> { search = true; true }
                 else -> false
             }
-        }) { buffer -> scheduleSave(name, buffer) }
+        }) { buffer -> scheduleSave(name, buffer) }.also { savedText[it] = text }
 
     private suspend fun open(path: String) {
         val existing = list().firstOrNull { it.path == path }
@@ -228,6 +229,7 @@ internal class StudioState(private val activity: MainActivity, private val scope
         drafts.remove(tab)?.cancel()
         tabs = list().toList()
         if (active === tab) select(tabs.getOrNull(index.coerceAtMost(tabs.lastIndex)))
+        savedText.remove(tab)
         tab.view.release()
         remember()
     }
@@ -278,7 +280,7 @@ internal class StudioState(private val activity: MainActivity, private val scope
         list().removeAll(closing.toSet())
         tabs = list().toList()
         if (active in closing) select(tabs.lastOrNull())
-        closing.forEach { it.view.release() }
+        closing.forEach { savedText.remove(it); it.view.release() }
         expanded.keys.filter { it == path || it.startsWith("$path/") }.toList().forEach { expanded.remove(it) }
         refresh()
         remember()
@@ -318,7 +320,7 @@ internal class StudioState(private val activity: MainActivity, private val scope
     private fun scheduleSave(name: String, buffer: EditorBuffer) {
         drafts.remove(buffer)?.cancel()
         drafts[buffer] = scope.launch {
-            delay(450)
+            delay(150)
             try {
                 saveBuffer(name, buffer)
             } catch (cancel: CancellationException) {
@@ -334,7 +336,15 @@ internal class StudioState(private val activity: MainActivity, private val scope
         val version = buffer.generation
         val path = buffer.path
         val text = buffer.view.text.toString()
-        io { workspace.write(Workspace.resolve(workspace.root(name), path), text) }
+        val previous = savedText[buffer]
+        io {
+            val file = Workspace.resolve(workspace.root(name), path)
+            check(file.isFile && workspace.read(file) == previous) {
+                "File changed outside the editor. Copy your edits before reopening $path."
+            }
+            workspace.write(file, text)
+        }
+        savedText[buffer] = text
         buffer.markSaved(version)
     }
 
@@ -353,15 +363,16 @@ internal class StudioState(private val activity: MainActivity, private val scope
         val changes = editsByProject.flatMap { (name, buffers) ->
             buffers.filter { it.dirty }.map { buffer ->
                 drafts.remove(buffer)?.cancel()
-                Triple(name, buffer.path, buffer.view.text.toString())
+                Triple(name, buffer.path, buffer.view.text.toString()) to savedText[buffer]
             }
         }
         if (changes.isNotEmpty()) background.launch {
             disk.withLock {
-                for ((name, path, text) in changes) {
+                for ((change, previous) in changes) {
+                    val (name, path, text) = change
                     runCatching {
                         val file = Workspace.resolve(workspace.root(name), path)
-                        if (file.isFile) workspace.write(file, text)
+                        if (file.isFile && workspace.read(file) == previous) workspace.write(file, text)
                     }
                         .onFailure { android.util.Log.e("Python", "Could not save $path", it) }
                 }
