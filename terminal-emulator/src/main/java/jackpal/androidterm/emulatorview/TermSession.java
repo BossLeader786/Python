@@ -81,7 +81,7 @@ public class TermSession {
 
     private Thread mWriterThread;
     private ByteQueue mWriteQueue;
-    private Handler mWriterHandler;
+    private volatile Handler mWriterHandler;
 
     private CharBuffer mWriteCharBuffer;
     private ByteBuffer mWriteByteBuffer;

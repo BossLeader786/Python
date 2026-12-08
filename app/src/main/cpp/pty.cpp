@@ -46,6 +46,15 @@ Java_com_bossleader_python_terminal_Pty_spawn(
         fail(env, "Could not allocate a pseudo-terminal");
         return -1;
     }
+    // Keep the slave open from before fork until the child has opened its
+    // controlling terminal. Otherwise an early read of the master can return
+    // EIO and permanently stop the terminal's reader thread.
+    const int standby = open(slavePath, O_RDWR | O_NOCTTY | O_CLOEXEC);
+    if (standby < 0) {
+        close(master);
+        fail(env, "Could not open the pseudo-terminal slave");
+        return -1;
+    }
     winsize size{24, 80, 0, 0};
     ioctl(master, TIOCSWINSZ, &size);
 
@@ -55,7 +64,8 @@ Java_com_bossleader_python_terminal_Pty_spawn(
     if (child == 0) {
         if (setsid() < 0) _exit(126);
         const int slave = open(slavePath, O_RDWR);
-        if (slave < 0 || ioctl(slave, TIOCSCTTY, 0) < 0) _exit(126);
+        if (slave < 0) _exit(126);
+        close(standby);
         for (int descriptor = 0; descriptor < 3; ++descriptor) {
             if (dup2(slave, descriptor) < 0) _exit(126);
         }
@@ -74,6 +84,7 @@ Java_com_bossleader_python_terminal_Pty_spawn(
         write(STDERR_FILENO, message, sizeof(message) - 1);
         _exit(126);
     }
+    close(standby);
     if (child < 0) {
         close(master);
         fail(env, "Could not start the terminal process");

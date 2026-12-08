@@ -159,19 +159,19 @@ class IdeDeviceTest {
             terminal.send("mkdir shell-test && ls && python --version && python sample.py\n")
         }
         try {
-            await { output(terminal).contains("Enter value:") }
+            awaitOutput(terminal, "Enter value:")
             assertTrue(output(terminal).contains("Python 3.15.2"))
             assertTrue(File(directory, "shell-test").isDirectory)
             onMain { terminal.send("40\n") }
-            await { output(terminal).contains("RESULT 42") }
+            awaitOutput(terminal, "RESULT 42")
             onMain { terminal.send("python failure.py\n") }
-            await { output(terminal).contains("ValueError: real-error") }
+            awaitOutput(terminal, "ValueError: real-error")
             onMain { terminal.send("python waiting.py\n") }
-            await { output(terminal).contains("RUNNING") }
+            awaitOutput(terminal, "RUNNING")
             onMain { terminal.interrupt() }
-            await { output(terminal).contains("KeyboardInterrupt") }
+            awaitOutput(terminal, "KeyboardInterrupt")
             onMain { terminal.send("pip list\n") }
-            await { output(terminal).contains("26.3") }
+            awaitOutput(terminal, "26.3")
         } finally {
             onMain { terminal.finish() }
         }
@@ -207,7 +207,7 @@ class IdeDeviceTest {
             }
         }
         try {
-            await(120_000) { output(terminal).contains("FLASK_OK local Flask") }
+            awaitOutput(terminal, "FLASK_OK local Flask", 120_000)
         } finally {
             onMain { terminal.finish() }
         }
@@ -271,6 +271,14 @@ class IdeDeviceTest {
     }
 
     private fun output(terminal: ShellSession) = onMain { terminal.transcriptText }
+
+    private fun awaitOutput(terminal: ShellSession, expected: String, timeoutMs: Long = 20_000) {
+        try {
+            await(timeoutMs) { output(terminal).contains(expected) }
+        } catch (_: AssertionError) {
+            fail("Terminal did not produce '$expected'. Transcript: ${output(terminal).takeLast(2400).replace("\n", " | ")}")
+        }
+    }
     private fun await(timeoutMs: Long = 20_000, condition: () -> Boolean) {
         val deadline = android.os.SystemClock.elapsedRealtime() + timeoutMs
         while (android.os.SystemClock.elapsedRealtime() < deadline) {
