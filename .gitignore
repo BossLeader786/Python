@@ -3,3 +3,6 @@
 local.properties
 runtime/
 *.jks
+
+runtime-staging/
+.cxx/

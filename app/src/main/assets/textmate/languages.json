@@ -1,0 +1,38 @@
+{
+  "languages": [
+    {
+      "grammar": "textmate/css/grammar.json",
+      "name": "css",
+      "scopeName": "source.css",
+      "languageConfiguration": "textmate/css/config.json"
+    },
+    {
+      "grammar": "textmate/html/grammar.json",
+      "name": "html",
+      "scopeName": "text.html.basic",
+      "languageConfiguration": "textmate/html/config.json",
+      "embeddedLanguages": {
+        "source.js": "javascript",
+        "source.css": "css"
+      }
+    },
+    {
+      "grammar": "textmate/javascript/grammar.json",
+      "name": "javascript",
+      "scopeName": "source.js",
+      "languageConfiguration": "textmate/javascript/config.json"
+    },
+    {
+      "grammar": "textmate/json/grammar.json",
+      "name": "json",
+      "scopeName": "source.json",
+      "languageConfiguration": "textmate/json/config.json"
+    },
+    {
+      "grammar": "textmate/python/grammar.json",
+      "name": "python",
+      "scopeName": "source.python",
+      "languageConfiguration": "textmate/python/config.json"
+    }
+  ]
+}

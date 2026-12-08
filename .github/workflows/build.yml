@@ -1,13 +1,19 @@
-name: Build Python APK
+name: Build and test Python
 on:
   push:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      publish:
+        description: Publish a signed ARM64 APK after tests pass
+        type: boolean
+        default: false
 permissions:
-  contents: write
+  contents: read
 concurrency:
-  group: python-apk
+  group: python-${{ github.ref }}
   cancel-in-progress: true
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -20,20 +26,93 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.13'
-      - name: Use runner Android SDK
-        run: echo "$ANDROID_HOME/cmdline-tools/latest/bin" >> "$GITHUB_PATH"
-      - run: sdkmanager "platforms;android-36" "build-tools;36.0.0" "ndk;28.2.13676358" "cmake;3.22.1"
       - uses: gradle/actions/setup-gradle@v4
-        with:
-          gradle-version: '8.11.1'
+      - run: sdkmanager "platforms;android-36" "build-tools;36.0.0" "ndk;28.2.13676358" "cmake;3.22.1"
       - run: python scripts/prepare_runtime.py
-      - run: gradle --no-daemon :app:assembleRelease
-      - name: Verify APK and publish
+      - run: ./gradlew --no-daemon :app:testDebugUnitTest :app:lintDebug :app:assembleDebug :app:assembleRelease
+      - name: Verify ARM64 debug APK
+        run: |
+          tools="$ANDROID_HOME/build-tools/36.0.0"
+          apk=app/build/outputs/apk/debug/app-debug.apk
+          "$tools/apksigner" verify "$apk"
+          "$tools/zipalign" -c -P 16 -v 4 "$apk"
+          python scripts/check_native_apk.py "$apk"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Python-arm64-debug
+          path: app/build/outputs/apk/debug/app-debug.apk
+
+  android-tests:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        api: [24, 36]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Enable emulator acceleration
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - run: sdkmanager "platforms;android-36" "build-tools;36.0.0" "ndk;28.2.13676358" "cmake;3.22.1"
+      - run: python scripts/prepare_runtime.py --abi x86_64
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: ${{ matrix.api }}
+          target: default
+          arch: x86_64
+          disable-animations: true
+          script: ./gradlew --no-daemon -PpythonAbi=x86_64 :app:connectedDebugAndroidTest
+
+  release:
+    if: github.event_name == 'workflow_dispatch' && inputs.publish && github.ref == 'refs/heads/main'
+    needs: [build, android-tests]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - uses: gradle/actions/setup-gradle@v4
+      - run: sdkmanager "platforms;android-36" "build-tools;36.0.0" "ndk;28.2.13676358" "cmake;3.22.1"
+      - run: python scripts/prepare_runtime.py
+      - name: Sign and verify the upgrade APK
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          : "${ANDROID_KEYSTORE_BASE64:?Configure the existing Android signing key}"
+          export ANDROID_KEYSTORE_PATH="$RUNNER_TEMP/python-signing.jks"
+          trap 'rm -f "$ANDROID_KEYSTORE_PATH"' EXIT
+          umask 077
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$ANDROID_KEYSTORE_PATH"
+          ./gradlew --no-daemon :app:assembleRelease
+          cp app/build/outputs/apk/release/app-release.apk Python.apk
+          tools="$ANDROID_HOME/build-tools/36.0.0"
+          cert=$("$tools/apksigner" verify --print-certs Python.apk | sed -n 's/^Signer #1 certificate SHA-256 digest: //p')
+          expected=7553fc01985ed6e255fff6d4bee2b6baa32434c9263c4d4730e083f9d4fdc0b8
+          test "$cert" = "$expected"
+          "$tools/zipalign" -c -P 16 -v 4 Python.apk
+          python scripts/check_native_apk.py Python.apk
+      - name: Publish the APK
         env:
           GH_TOKEN: ${{ github.token }}
-        run: |
-          cp app/build/outputs/apk/release/app-release.apk Python.apk
-          "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --verbose Python.apk
-          sha256sum Python.apk > Python.apk.sha256
-          tag="v1.2.0-build-${GITHUB_RUN_NUMBER}"
-          gh release create "$tag" Python.apk Python.apk.sha256 --target "$GITHUB_SHA" --title "Python 1.2.0 (build ${GITHUB_RUN_NUMBER})" --notes "ARM64 IDE preview: project tabs, HTML/CSS/JS and embedded Python/pip. Test-signed APK; on-device testing pending."
+        run: gh release create "v2.0.0-build-${GITHUB_RUN_NUMBER}" Python.apk --target "$GITHUB_SHA" --title "Python 2.0.0" --generate-notes

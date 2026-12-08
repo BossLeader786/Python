@@ -6,14 +6,16 @@ plugins {
 android {
     namespace = "com.bossleader.python"
     compileSdk = 36
+    buildToolsVersion = "36.0.0"
     ndkVersion = "28.2.13676358"
     defaultConfig {
         applicationId = "com.bossleader.python"
         minSdk = 24
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         targetSdk = 36
-        versionCode = 5
-        versionName = "1.2.0"
-        ndk { abiFilters += "arm64-v8a" }
+        versionCode = 6
+        versionName = "2.0.0"
+        ndk { abiFilters += providers.gradleProperty("pythonAbi").orElse("arm64-v8a").get() }
         externalNativeBuild { cmake { cppFlags += "-std=c++17" } }
     }
     buildFeatures { compose = true }
@@ -23,11 +25,38 @@ android {
         jniLibs.srcDir(rootProject.file("runtime/jniLibs"))
     }
     packaging { jniLibs { useLegacyPackaging = true; pickFirsts += "**/libpython3.15.so"; pickFirsts += "**/lib*_python.so" } }
-    buildTypes { release { isMinifyEnabled = false; signingConfig = signingConfigs.getByName("debug") } }
-    compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
+    val releaseKey = providers.environmentVariable("ANDROID_KEYSTORE_PATH").orNull
+    if (releaseKey != null) {
+        signingConfigs.create("production") {
+            storeFile = file(releaseKey)
+            storePassword = providers.environmentVariable("ANDROID_KEYSTORE_PASSWORD").get()
+            keyAlias = providers.environmentVariable("ANDROID_KEY_ALIAS").get()
+            keyPassword = providers.environmentVariable("ANDROID_KEY_PASSWORD").get()
+        }
+    }
+    buildTypes {
+        release {
+            isMinifyEnabled = false
+            signingConfig = if (releaseKey != null) signingConfigs.getByName("production") else null
+        }
+    }
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+        isCoreLibraryDesugaringEnabled = true
+    }
 }
-kotlin { jvmToolchain(17) }
+kotlin { compilerOptions { jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17) } }
 dependencies {
+    implementation(project(":terminal-emulator"))
+    implementation("io.github.rosemoe:editor:0.23.7")
+    implementation("io.github.rosemoe:language-textmate:0.23.7")
+    implementation("androidx.compose.material:material-icons-extended:1.7.8")
+    coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.5")
+    implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.7")
+    testImplementation("junit:junit:4.13.2")
+    androidTestImplementation("androidx.test.ext:junit:1.2.1")
+    androidTestImplementation("androidx.test:runner:1.6.2")
     implementation(platform("androidx.compose:compose-bom:2025.04.01"))
     implementation("androidx.activity:activity-compose:1.10.1")
     implementation("androidx.compose.material3:material3")
