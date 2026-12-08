@@ -19,6 +19,11 @@ android {
         externalNativeBuild { cmake { cppFlags += "-std=c++17" } }
     }
     buildFeatures { compose = true }
+    androidResources {
+        // The default AAPT filter discards directories beginning with "_",
+        // including pip._internal, pip._vendor and Python's _pyrepl package.
+        ignoreAssetsPattern = "!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~"
+    }
     externalNativeBuild { cmake { path = file("src/main/cpp/CMakeLists.txt"); version = "3.22.1" } }
     sourceSets.getByName("main") {
         assets.srcDir(rootProject.file("runtime/assets"))

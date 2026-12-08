@@ -12,7 +12,7 @@ permissions:
   contents: read
 concurrency:
   group: python-${{ github.ref }}
-  cancel-in-progress: false
+  cancel-in-progress: true
 
 jobs:
   build:
@@ -74,24 +74,45 @@ jobs:
           script: ./gradlew --no-daemon -PpythonAbi=x86_64 :app:connectedDebugAndroidTest
 
   release:
-    if: github.event_name == 'workflow_dispatch' && inputs.publish && github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || inputs.publish)
     needs: [build, android-tests]
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
+      - name: Check upgrade signing availability
+        id: signing
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          if [[ -n "$ANDROID_KEYSTORE_BASE64" && -n "$ANDROID_KEYSTORE_PASSWORD" && -n "$ANDROID_KEY_ALIAS" && -n "$ANDROID_KEY_PASSWORD" ]]; then
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::Release withheld until the previous APK's signing key is configured."
+            if [[ "${{ github.event_name }}" == "workflow_dispatch" ]]; then exit 1; fi
+          fi
       - uses: actions/checkout@v4
+        if: steps.signing.outputs.ready == 'true'
       - uses: actions/setup-java@v4
+        if: steps.signing.outputs.ready == 'true'
         with:
           distribution: temurin
           java-version: '17'
       - uses: actions/setup-python@v5
+        if: steps.signing.outputs.ready == 'true'
         with:
           python-version: '3.13'
       - uses: gradle/actions/setup-gradle@v4
+        if: steps.signing.outputs.ready == 'true'
       - run: '"$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$ANDROID_HOME" "platforms;android-36" "build-tools;36.0.0" "ndk;28.2.13676358" "cmake;3.22.1"'
+        if: steps.signing.outputs.ready == 'true'
       - run: python scripts/prepare_runtime.py
+        if: steps.signing.outputs.ready == 'true'
       - name: Sign and verify the upgrade APK
+        if: steps.signing.outputs.ready == 'true'
         env:
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
@@ -113,6 +134,7 @@ jobs:
           "$tools/zipalign" -c -P 16 -v 4 Python.apk
           python scripts/check_native_apk.py Python.apk
       - name: Publish the APK
+        if: steps.signing.outputs.ready == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh release create "v2.0.0-build-${GITHUB_RUN_NUMBER}" Python.apk --target "$GITHUB_SHA" --title "Python 2.0.0" --generate-notes

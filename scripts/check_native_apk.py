@@ -32,7 +32,11 @@ with zipfile.ZipFile(sys.argv[1]) as apk:
     python = "lib/arm64-v8a/libpython_exec.so"
     if python not in apk.namelist():
         raise ValueError("APK does not contain the Python launcher")
+    for asset in ("vendor/pip/_internal/cli/main.py", "vendor/pip/_vendor/certifi/cacert.pem",
+                  "lib/python3.15/_pyrepl/__init__.py"):
+        if f"assets/python/{asset}" not in apk.namelist():
+            raise ValueError(f"APK is missing required Python asset: {asset}")
     for name in apk.namelist():
         if name.endswith(".so"):
             verify(apk.read(name), name, name == python)
-    print("Verified ARM64 ELF alignment and the Android CPython launcher.")
+    print("Verified ARM64 ELF alignment, the executable launcher and required Python assets.")

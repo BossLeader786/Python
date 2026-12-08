@@ -31,12 +31,12 @@ internal class ShellEnvironment(context: Context, private val abiVersion: String
 
     suspend fun prepare() = withContext(Dispatchers.IO) {
         synchronized(extractionLock) {
-            if (!File(home, ".ready").isFile) {
+            if (!File(home, ".ready-pip-assets-v2").isFile) {
                 val partial = File(home.parentFile, ".${home.name}.partial")
                 partial.deleteRecursively()
                 try {
                     extract("python", partial)
-                    check(File(partial, ".ready").createNewFile())
+                    check(File(partial, ".ready-pip-assets-v2").createNewFile())
                     home.deleteRecursively()
                     check(partial.renameTo(home)) { "Could not finish preparing CPython." }
                 } finally {

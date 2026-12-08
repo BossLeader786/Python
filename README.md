@@ -27,7 +27,7 @@ python scripts/prepare_runtime.py --abi x86_64
 
 Debug builds use a separate application ID and can install alongside an existing Python release.
 
-The GitHub workflow builds ARM64 and tests an x86_64 Android emulator on API 24 and 36. Run its publish option from `main` to publish the standalone `Python.apk` after both jobs pass. Publishing needs the previous APK's signing key. Store the keystore as `ANDROID_KEYSTORE_BASE64` and supply `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS` and `ANDROID_KEY_PASSWORD` as GitHub Actions secrets. The workflow verifies that the signer matches the published 1.2.0 APK so existing installs can upgrade in place.
+The GitHub workflow builds ARM64 and tests an x86_64 Android emulator on API 24 and 36. A push to `main` publishes the standalone `Python.apk` after all jobs pass and compatible signing is configured. The workflow also exposes a manual publish option. Publishing needs the previous APK's signing key. Store the keystore as `ANDROID_KEYSTORE_BASE64` and supply `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS` and `ANDROID_KEY_PASSWORD` as GitHub Actions secrets. The workflow verifies that the signer matches the published 1.2.0 APK so existing installs can upgrade in place.
 
 Existing installations that were signed with an unavailable temporary key need a project export before any reinstall. The app preserves the data directory during installations signed with the matching key. It also imports older internal `projects` files on first launch when no file at the destination already exists.
 
