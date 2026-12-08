@@ -1,0 +1,8 @@
+cmake_minimum_required(VERSION 3.22.1)
+project(python_bridge LANGUAGES CXX)
+set(RUNTIME "${CMAKE_CURRENT_SOURCE_DIR}/../../../../runtime")
+add_library(cpython SHARED IMPORTED)
+set_target_properties(cpython PROPERTIES IMPORTED_LOCATION "${RUNTIME}/jniLibs/arm64-v8a/libpython3.15.so")
+add_library(python_bridge SHARED bridge.cpp)
+target_include_directories(python_bridge PRIVATE "${RUNTIME}/include/python3.15")
+target_link_libraries(python_bridge PRIVATE cpython log)

@@ -1,0 +1,113 @@
+#include <Python.h>
+#include <jni.h>
+#include <cstdlib>
+#include <string>
+#include <unistd.h>
+
+static JNIEnv* env = nullptr;
+static jobject service = nullptr;
+static jmethodID writer = nullptr, reader = nullptr;
+static bool initialized = false;
+
+static PyObject* write_out(PyObject*, PyObject* args) {
+    const char* data; Py_ssize_t size;
+    if (!PyArg_ParseTuple(args, "s#", &data, &size)) return nullptr;
+    jbyteArray bytes = env->NewByteArray(static_cast<jsize>(size));
+    if (!bytes) return PyErr_NoMemory();
+    env->SetByteArrayRegion(bytes, 0, static_cast<jsize>(size), reinterpret_cast<const jbyte*>(data));
+    env->CallVoidMethod(service, writer, bytes);
+    env->DeleteLocalRef(bytes);
+    if (env->ExceptionCheck()) { env->ExceptionClear(); PyErr_SetString(PyExc_OSError, "Output unavailable"); return nullptr; }
+    Py_RETURN_NONE;
+}
+static PyObject* read_in(PyObject*, PyObject*) {
+    auto bytes = (jbyteArray)env->CallObjectMethod(service, reader);
+    if (env->ExceptionCheck()) { env->ExceptionClear(); PyErr_SetString(PyExc_EOFError, "Input closed"); return nullptr; }
+    if (!bytes) return PyUnicode_FromString("");
+    jsize size = env->GetArrayLength(bytes);
+    std::string data(size, '\0');
+    env->GetByteArrayRegion(bytes, 0, size, reinterpret_cast<jbyte*>(data.data()));
+    env->DeleteLocalRef(bytes);
+    return PyUnicode_DecodeUTF8(data.data(), size, "replace");
+}
+static PyMethodDef methods[] = {
+    {"write", write_out, METH_VARARGS, nullptr},
+    {"read", read_in, METH_NOARGS, nullptr},
+    {nullptr, nullptr, 0, nullptr}
+};
+static PyModuleDef module = {PyModuleDef_HEAD_INIT, "_android_console", nullptr, -1, methods};
+PyMODINIT_FUNC PyInit__android_console() { return PyModule_Create(&module); }
+
+extern "C" JNIEXPORT jint JNICALL
+Java_com_bossleader_python_RunnerService_execute(JNIEnv* e, jobject self, jstring home, jstring workspace, jbyteArray source) {
+    env = e; service = self;
+    jclass cls = e->GetObjectClass(self);
+    writer = e->GetMethodID(cls, "writeOutput", "([B)V");
+    reader = e->GetMethodID(cls, "readInput", "()[B");
+    e->DeleteLocalRef(cls);
+    const char* h = e->GetStringUTFChars(home, nullptr);
+    const char* w = e->GetStringUTFChars(workspace, nullptr);
+    if (!initialized) {
+        setenv("HOME", w, 1);
+        setenv("TMPDIR", w, 1);
+        PyImport_AppendInittab("_android_console", PyInit__android_console);
+        PyConfig cfg;
+        PyConfig_InitIsolatedConfig(&cfg);
+        cfg.install_signal_handlers = 0;
+        cfg.write_bytecode = 0;
+        PyStatus status = PyConfig_SetBytesString(&cfg, &cfg.home, h);
+        if (!PyStatus_Exception(status)) status = Py_InitializeFromConfig(&cfg);
+        if (PyStatus_Exception(status)) {
+            std::string error = status.err_msg ? status.err_msg : "CPython initialization failed";
+            PyConfig_Clear(&cfg);
+            jbyteArray data = e->NewByteArray(error.size());
+            e->SetByteArrayRegion(data, 0, error.size(), reinterpret_cast<const jbyte*>(error.data()));
+            e->CallVoidMethod(self, writer, data);
+            e->DeleteLocalRef(data);
+            e->ReleaseStringUTFChars(home,h); e->ReleaseStringUTFChars(workspace,w);
+            return 1;
+        }
+        PyConfig_Clear(&cfg);
+        initialized = true;
+    }
+    chdir(w);
+    e->ReleaseStringUTFChars(home,h); e->ReleaseStringUTFChars(workspace,w);
+    jsize len = e->GetArrayLength(source);
+    std::string code(len, '\0');
+    e->GetByteArrayRegion(source,0,len,reinterpret_cast<jbyte*>(code.data()));
+    PyObject* globals = PyDict_New();
+    PyObject* src = PyUnicode_DecodeUTF8(code.data(),len,"strict");
+    if (!globals || !src) { Py_XDECREF(globals); Py_XDECREF(src); PyErr_Clear(); return 1; }
+    PyDict_SetItemString(globals,"_source",src); Py_DECREF(src);
+    PyObject* result = PyRun_String(
+        "import sys, os, traceback, _android_console as _console\n"
+        "class Output:\n"
+        "    encoding = 'utf-8'\n"
+        "    def write(self, s):\n"
+        "        _console.write(s)\n"
+        "        return len(s)\n"
+        "    def flush(self): pass\n"
+        "    def isatty(self): return False\n"
+        "class Input:\n"
+        "    encoding = 'utf-8'\n"
+        "    def readline(self, size=-1): return _console.read()\n"
+        "    def isatty(self): return False\n"
+        "sys.stdout = sys.stderr = Output()\n"
+        "sys.stdin = Input()\n"
+        "sys.path.insert(0, os.getcwd()) if os.getcwd() not in sys.path else None\n"
+        "sys.argv = ['main.py']\n"
+        "_exit = 0\n"
+        "try:\n"
+        "    exec(compile(_source, 'main.py', 'exec'), {'__name__':'__main__', '__file__':'main.py'})\n"
+        "except SystemExit as exc:\n"
+        "    _exit = exc.code if isinstance(exc.code, int) else (0 if exc.code is None else 1)\n"
+        "except BaseException:\n"
+        "    traceback.print_exc()\n"
+        "    _exit = 1\n",
+        Py_file_input, globals, globals);
+    int status = 1;
+    if (result) { Py_DECREF(result); PyObject* exit = PyDict_GetItemString(globals,"_exit"); if(exit) status = (int)PyLong_AsLong(exit); }
+    else { PyErr_Print(); }
+    Py_DECREF(globals);
+    return status;
+}
