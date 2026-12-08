@@ -37,6 +37,7 @@ internal class EditorBuffer(
         setTypefaceText(font)
         setTypefaceLineNumber(font)
         setTextSize(fontSize.toFloat())
+        setLineSpacing(4f * resources.displayMetrics.density, 1f)
         setLineNumberEnabled(true)
         setBlockLineEnabled(true)
         setHighlightCurrentLine(true)

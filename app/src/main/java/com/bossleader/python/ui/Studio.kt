@@ -242,9 +242,9 @@ internal fun Studio(state: StudioState) {
 private fun EditorScreen(state: StudioState, openExplorer: () -> Unit) {
     val file = state.active
     BoxWithConstraints(Modifier.fillMaxSize().background(EditorBg)) {
-        val terminalHeight = (maxHeight * .42f).coerceAtMost(205.dp)
+        val terminalHeight = (maxHeight * .42f).coerceAtMost(143.dp)
         Column(Modifier.fillMaxSize()) {
-            Box(Modifier.fillMaxWidth().height(52.dp).background(Header)) {
+            Box(Modifier.fillMaxWidth().height(57.dp).background(Header)) {
                 Action(Icons.Outlined.Menu, "Explorer", modifier = Modifier.align(Alignment.CenterStart), size = 48, click = openExplorer)
                 Text(
                     file?.path?.substringAfterLast('/').orEmpty(),
@@ -266,7 +266,7 @@ private fun EditorScreen(state: StudioState, openExplorer: () -> Unit) {
                     if (file != null) {
                         AndroidView(
                             factory = { FrameLayout(it) },
-                            modifier = Modifier.fillMaxSize(),
+                            modifier = Modifier.fillMaxSize().padding(top = 12.dp),
                             update = { host ->
                                 if (host.getChildAt(0) !== file.view) {
                                     host.removeAllViews()
@@ -294,7 +294,7 @@ private fun EditorScreen(state: StudioState, openExplorer: () -> Unit) {
                 if (file != null) MiniTools(file) { state.miniTools = false }
             }
             HorizontalDivider(color = Line)
-            Row(Modifier.fillMaxWidth().height(45.dp).background(Header), horizontalArrangement = Arrangement.SpaceEvenly) {
+            Row(Modifier.fillMaxWidth().height(49.dp).background(Header), horizontalArrangement = Arrangement.SpaceEvenly) {
                 Action(Icons.Outlined.Terminal, "Terminal", state.project.isNotEmpty(), if (state.terminal) Green else TextColor, click = state::toggleTerminal)
                 Action(Icons.Outlined.Code, "Coding tools", file != null && !state.maximized, if (state.miniTools) Green else TextColor) { state.miniTools = !state.miniTools }
                 Action(Icons.AutoMirrored.Outlined.Undo, "Undo", file != null && !state.maximized) { file?.view?.undo() }

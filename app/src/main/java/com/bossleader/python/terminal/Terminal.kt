@@ -179,7 +179,7 @@ internal fun terminalView(context: Context, session: ShellSession, font: Typefac
     }.apply {
         setColorScheme(ColorScheme(0xffcccccc.toInt(), 0xff181818.toInt()))
         setTypeface(font)
-        setTextSize(13)
+        setTextSize(12)
         setTermType("xterm-256color")
         setUseCookedIME(false)
         isFocusableInTouchMode = true

@@ -49,18 +49,18 @@ internal fun WebPreview(server: PreviewServer, back: () -> Unit) {
     var browserError by remember { mutableStateOf(false) }
 
     Column(Modifier.fillMaxSize().background(Header)) {
-        Row(Modifier.fillMaxWidth().height(53.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.fillMaxWidth().height(57.dp), verticalAlignment = Alignment.CenterVertically) {
             Action(Icons.AutoMirrored.Outlined.ArrowBack, "Back to editor", size = 48, click = back)
             Column(Modifier.weight(1f)) {
                 Text(server.entry.substringAfterLast('/'), color = TextColor, fontSize = 16.sp,
                     fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text("Preview", color = Muted, fontSize = 11.sp)
             }
-            Box(Modifier.padding(end = 3.dp)) {
+            Box(Modifier.padding(end = 8.dp)) {
                 Action(Icons.Outlined.MoreVert, "Preview options", size = 44) { menu = true }
                 MaterialTheme(colorScheme = lightColorScheme(primary = Blue, onSurface = Ink)) {
                     DropdownMenu(menu, { menu = false }, containerColor = Color.White,
-                        modifier = Modifier.widthIn(min = 190.dp, max = 228.dp)) {
+                        modifier = Modifier.width(210.dp), shape = RoundedCornerShape(7.dp)) {
                         DropdownMenuItem(
                             text = { Text("Open in Browser", fontSize = 13.sp) },
                             leadingIcon = { Icon(Icons.Outlined.Language, null, Modifier.size(17.dp)) },
@@ -138,7 +138,7 @@ internal fun WebPreview(server: PreviewServer, back: () -> Unit) {
             Dialog(onDismissRequest = { resolutionDialog = false }) {
                 Surface(
                     shape = RoundedCornerShape(13.dp), color = Color.White,
-                    modifier = Modifier.widthIn(max = 360.dp)
+                    modifier = Modifier.widthIn(max = 340.dp)
                 ) {
                     Column(Modifier.verticalScroll(rememberScrollState()).padding(vertical = 12.dp)) {
                         Text("Screen Resolution", Modifier.padding(start = 20.dp, top = 8.dp, bottom = 10.dp),

@@ -69,7 +69,7 @@ internal class Workspace(private val context: Context) {
         return List(stored.length()) { stored.getString(it) } to meta.getString("active:$project", null)
     }
 
-    fun fontSize(): Int = meta.getInt("editorFontSize", 14)
+    fun fontSize(): Int = meta.getInt("editorFontSize", 13)
     fun fontSize(value: Int) { meta.edit().putInt("editorFontSize", value).apply() }
 
     fun names(): List<String> = projects.listFiles().orEmpty()
