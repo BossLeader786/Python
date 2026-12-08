@@ -4,7 +4,17 @@
 #include <string>
 #include <unistd.h>
 
-static JNIEnv* env = nullptr;
+static JavaVM* vm = nullptr;
+struct ThreadEnv {
+    JNIEnv* env = nullptr;
+    bool attached = false;
+    ThreadEnv() {
+        if (vm->GetEnv(reinterpret_cast<void**>(&env), JNI_VERSION_1_6) == JNI_EDETACHED) {
+            if (vm->AttachCurrentThread(&env, nullptr) == JNI_OK) attached = true;
+        }
+    }
+    ~ThreadEnv() { if (attached) vm->DetachCurrentThread(); }
+};
 static jobject service = nullptr;
 static jmethodID writer = nullptr, reader = nullptr;
 static bool initialized = false;
@@ -12,6 +22,8 @@ static bool initialized = false;
 static PyObject* write_out(PyObject*, PyObject* args) {
     const char* data; Py_ssize_t size;
     if (!PyArg_ParseTuple(args, "s#", &data, &size)) return nullptr;
+    ThreadEnv thread; JNIEnv* env = thread.env;
+    if (!env) { PyErr_SetString(PyExc_OSError, "Java thread unavailable"); return nullptr; }
     jbyteArray bytes = env->NewByteArray(static_cast<jsize>(size));
     if (!bytes) return PyErr_NoMemory();
     env->SetByteArrayRegion(bytes, 0, static_cast<jsize>(size), reinterpret_cast<const jbyte*>(data));
@@ -21,7 +33,12 @@ static PyObject* write_out(PyObject*, PyObject* args) {
     Py_RETURN_NONE;
 }
 static PyObject* read_in(PyObject*, PyObject*) {
-    auto bytes = (jbyteArray)env->CallObjectMethod(service, reader);
+    ThreadEnv thread; JNIEnv* env = thread.env;
+    if (!env) { PyErr_SetString(PyExc_OSError, "Java thread unavailable"); return nullptr; }
+    jbyteArray bytes;
+    Py_BEGIN_ALLOW_THREADS
+    bytes = (jbyteArray)env->CallObjectMethod(service, reader);
+    Py_END_ALLOW_THREADS
     if (env->ExceptionCheck()) { env->ExceptionClear(); PyErr_SetString(PyExc_EOFError, "Input closed"); return nullptr; }
     if (!bytes) return PyUnicode_FromString("");
     jsize size = env->GetArrayLength(bytes);
@@ -40,14 +57,16 @@ PyMODINIT_FUNC PyInit__android_console() { return PyModule_Create(&module); }
 
 extern "C" JNIEXPORT jint JNICALL
 Java_com_bossleader_python_RunnerService_execute(JNIEnv* e, jobject self, jstring home, jstring workspace, jbyteArray source) {
-    env = e; service = self;
+    e->GetJavaVM(&vm);
+    if (!service) service = e->NewGlobalRef(self);
     jclass cls = e->GetObjectClass(self);
     writer = e->GetMethodID(cls, "writeOutput", "([B)V");
     reader = e->GetMethodID(cls, "readInput", "()[B");
     e->DeleteLocalRef(cls);
     const char* h = e->GetStringUTFChars(home, nullptr);
     const char* w = e->GetStringUTFChars(workspace, nullptr);
-    if (!initialized) {
+    bool first = !initialized;
+    if (first) {
         setenv("HOME", w, 1);
         setenv("TMPDIR", w, 1);
         PyImport_AppendInittab("_android_console", PyInit__android_console);
@@ -70,6 +89,7 @@ Java_com_bossleader_python_RunnerService_execute(JNIEnv* e, jobject self, jstrin
         PyConfig_Clear(&cfg);
         initialized = true;
     }
+    PyGILState_STATE gil = PyGILState_Ensure();
     chdir(w);
     e->ReleaseStringUTFChars(home,h); e->ReleaseStringUTFChars(workspace,w);
     jsize len = e->GetArrayLength(source);
@@ -77,7 +97,7 @@ Java_com_bossleader_python_RunnerService_execute(JNIEnv* e, jobject self, jstrin
     e->GetByteArrayRegion(source,0,len,reinterpret_cast<jbyte*>(code.data()));
     PyObject* globals = PyDict_New();
     PyObject* src = PyUnicode_DecodeUTF8(code.data(),len,"strict");
-    if (!globals || !src) { Py_XDECREF(globals); Py_XDECREF(src); PyErr_Clear(); return 1; }
+    if (!globals || !src) { Py_XDECREF(globals); Py_XDECREF(src); PyErr_Clear(); PyGILState_Release(gil); if(first) PyEval_SaveThread(); return 1; }
     PyDict_SetItemString(globals,"_source",src); Py_DECREF(src);
     PyObject* result = PyRun_String(
         "import sys, os, traceback, _android_console as _console\n"
@@ -109,5 +129,7 @@ Java_com_bossleader_python_RunnerService_execute(JNIEnv* e, jobject self, jstrin
     if (result) { Py_DECREF(result); PyObject* exit = PyDict_GetItemString(globals,"_exit"); if(exit) status = (int)PyLong_AsLong(exit); }
     else { PyErr_Print(); }
     Py_DECREF(globals);
+    PyGILState_Release(gil);
+    if(first) PyEval_SaveThread();
     return status;
 }

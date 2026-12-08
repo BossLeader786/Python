@@ -17,10 +17,30 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.input.TransformedText
+import androidx.compose.ui.text.input.OffsetMapping
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.Alignment
+
+private val pythonTokens = Regex("""#[^\n]*|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\b(?:False|None|True|and|as|assert|async|await|break|class|continue|def|del|elif|else|except|finally|for|from|global|if|import|in|is|lambda|nonlocal|not|or|pass|raise|return|try|while|with|yield)\b|\b\d+(?:\.\d+)?\b""")
+private val pythonHighlight = VisualTransformation { input ->
+    val result = AnnotatedString.Builder(input.text)
+    pythonTokens.findAll(input.text).forEach { match ->
+        val color = when {
+            match.value.startsWith("#") -> Color(0xFF667D72)
+            match.value.first().isDigit() -> Color(0xFF9C5024)
+            match.value.startsWith("\"") || match.value.startsWith("'") -> Color(0xFF24794B)
+            else -> Color(0xFF7550A8)
+        }
+        result.addStyle(SpanStyle(color=color), match.range.first, match.range.last+1)
+    }
+    TransformedText(result.toAnnotatedString(), OffsetMapping.Identity)
+}
 
 class MainActivity : ComponentActivity() {
     private var code by mutableStateOf("print(\"Hello, Python!\")\n")
@@ -96,7 +116,7 @@ class MainActivity : ComponentActivity() {
                 Row(Modifier.weight(1.3f).fillMaxWidth().background(Color.White).verticalScroll(editorScroll).padding(12.dp)) {
                     Text((1..code.count{it=='\n'}+1).joinToString("\n"),style=TextStyle(fontFamily=FontFamily.Monospace,fontSize=14.sp,lineHeight=22.sp,color=Color.Gray))
                     Spacer(Modifier.width(14.dp))
-                    BasicTextField(value=code,onValueChange={code=it},modifier=Modifier.weight(1f),textStyle=TextStyle(fontFamily=FontFamily.Monospace,fontSize=14.sp,lineHeight=22.sp,color=ink),cursorBrush=SolidColor(ink))
+                    BasicTextField(value=code,onValueChange={code=it},modifier=Modifier.weight(1f),textStyle=TextStyle(fontFamily=FontFamily.Monospace,fontSize=14.sp,lineHeight=22.sp,color=ink),cursorBrush=SolidColor(ink),visualTransformation=pythonHighlight)
                 }
                 Spacer(Modifier.height(10.dp))
                 Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
