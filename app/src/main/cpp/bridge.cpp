@@ -56,7 +56,7 @@ static PyModuleDef module = {PyModuleDef_HEAD_INIT, "_android_console", nullptr,
 PyMODINIT_FUNC PyInit__android_console() { return PyModule_Create(&module); }
 
 extern "C" JNIEXPORT jint JNICALL
-Java_com_bossleader_python_RunnerService_execute(JNIEnv* e, jobject self, jstring home, jstring workspace, jbyteArray source) {
+Java_com_bossleader_python_RunnerService_execute(JNIEnv* e, jobject self, jstring home, jstring workspace, jstring filename, jbyteArray source) {
     e->GetJavaVM(&vm);
     if (!service) service = e->NewGlobalRef(self);
     jclass cls = e->GetObjectClass(self);
@@ -99,6 +99,11 @@ Java_com_bossleader_python_RunnerService_execute(JNIEnv* e, jobject self, jstrin
     PyObject* src = PyUnicode_DecodeUTF8(code.data(),len,"strict");
     if (!globals || !src) { Py_XDECREF(globals); Py_XDECREF(src); PyErr_Clear(); PyGILState_Release(gil); if(first) PyEval_SaveThread(); return 1; }
     PyDict_SetItemString(globals,"_source",src); Py_DECREF(src);
+    const char* f = e->GetStringUTFChars(filename, nullptr);
+    PyObject* name = PyUnicode_DecodeFSDefault(f);
+    e->ReleaseStringUTFChars(filename,f);
+    if (!name) { Py_DECREF(globals); PyErr_Clear(); PyGILState_Release(gil); if(first) PyEval_SaveThread(); return 1; }
+    PyDict_SetItemString(globals,"_filename",name); Py_DECREF(name);
     PyObject* result = PyRun_String(
         "import sys, os, traceback, _android_console as _console\n"
         "class Output:\n"
@@ -118,7 +123,7 @@ Java_com_bossleader_python_RunnerService_execute(JNIEnv* e, jobject self, jstrin
         "sys.argv = ['main.py']\n"
         "_exit = 0\n"
         "try:\n"
-        "    exec(compile(_source, 'main.py', 'exec'), {'__name__':'__main__', '__file__':'main.py'})\n"
+        "    exec(compile(_source, _filename, 'exec'), {'__name__':'__main__', '__file__':_filename})\n"
         "except SystemExit as exc:\n"
         "    _exit = exc.code if isinstance(exc.code, int) else (0 if exc.code is None else 1)\n"
         "except BaseException:\n"

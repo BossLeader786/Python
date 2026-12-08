@@ -34,3 +34,14 @@ for p in (OUT / "download").rglob("*"):
         shutil.copy2(p, dest)
 assert (assets / "lib" / "python3.15" / "encodings").exists()
 print("CPython verified and staged:", prefix)
+
+# Pip is not supplied by ensurepip on Android. Vendor a pinned universal wheel.
+import subprocess
+import sys
+import zipfile
+wheel_dir = OUT / "wheels"
+wheel_dir.mkdir()
+subprocess.run([sys.executable, "-m", "pip", "download", "--only-binary=:all:", "--no-deps", "--dest", str(wheel_dir), "pip==26.3"], check=True)
+wheel = next(wheel_dir.glob("pip-*.whl"))
+with zipfile.ZipFile(wheel) as z:
+    z.extractall(assets / "vendor")

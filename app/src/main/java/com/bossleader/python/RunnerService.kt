@@ -20,20 +20,26 @@ class RunnerService : Service() {
                     client = msg.replyTo
                     running = true
                     input.clear()
-                    val code = msg.data.getString("code").orEmpty()
+                    val project=msg.data.getString("project").orEmpty()
+                    val path=msg.data.getString("path")
+                    val command=msg.data.getString("command")
                     worker.execute {
                         var status = 1
                         try {
                             val home = File(filesDir, "python-3.15.2")
-                            if (!File(home, ".ready").exists()) {
+                            if (!File(home, ".ready-v2").exists()) {
                                 home.deleteRecursively()
                                 extract("python", home)
-                                File(home, ".ready").writeText("3.15.2")
+                                File(home, ".ready-v2").writeText("3.15.2")
                             }
-                            val workspace = File(filesDir, "projects").apply { mkdirs() }
-                            File(workspace, "main.py").writeText(code)
+                            val roots=File(filesDir,"workspaces").canonicalFile
+                            val workspace=File(roots,project).canonicalFile
+                            require(workspace.path.startsWith(roots.path+File.separator)&&workspace.isDirectory)
+                            val entry=if(path!=null)File(workspace,path).canonicalFile else File(workspace,".terminal.py")
+                            require(entry.path.startsWith(workspace.path+File.separator))
+                            val code=if(command==null) entry.readText() else terminalCode(command)
                             System.loadLibrary("python_bridge")
-                            status = execute(home.absolutePath, workspace.absolutePath, code.toByteArray())
+                            status=execute(home.absolutePath,workspace.absolutePath,entry.absolutePath,code.toByteArray())
                         } catch (t: Throwable) { writeOutput(("Runtime error: " + t.message + "\n").toByteArray()) }
                         main.post { running = false; send(3, status.toString()) }
                     }
@@ -60,5 +66,21 @@ class RunnerService : Service() {
         main.post { send(5,"") }
         return input.take().toByteArray()
     }
-    private external fun execute(home: String, workspace: String, code: ByteArray): Int
+    private fun terminalCode(command:String):String{
+        if(command=="version")return "import sys; print(sys.version)"
+        val args=command.split(Regex("\\s+")).drop(1)
+        require(args.firstOrNull() in listOf("install","list"))
+        val payload=android.util.Base64.encodeToString(org.json.JSONArray(args).toString().toByteArray(),android.util.Base64.NO_WRAP)
+        return """
+            import base64, json, os, sys
+            from pip._internal.cli.main import main
+            args=json.loads(base64.b64decode('$payload'))
+            if args[0]=='install':
+                args += ['--only-binary=:all:', '--no-input', '--disable-pip-version-check', '--target', os.path.join(os.getcwd(), '.packages')]
+            elif args[0]=='list':
+                args += ['--path', os.path.join(os.getcwd(), '.packages'), '--disable-pip-version-check']
+            raise SystemExit(main(args))
+        """.trimIndent()
+    }
+    private external fun execute(home:String, workspace:String, filename:String, code:ByteArray):Int
 }
