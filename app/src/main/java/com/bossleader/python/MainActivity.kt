@@ -101,7 +101,7 @@ class MainActivity : ComponentActivity() {
             val value=msg.data.getString("text").orEmpty()
             when(msg.what) {
                 2 -> append(value)
-                3 -> { busy=false;waiting=false;append("\n[Exit code $value]\n"); refresh() }
+                3 -> { busy=false;waiting=false;append("\n[Exit code $value]\n"); refresh();ready=false;send(4) }
                 5 -> waiting=true
             }
         }
@@ -148,7 +148,7 @@ class MainActivity : ComponentActivity() {
         if(busy)return
         require(name.isNotBlank() && name!="." && name!=".." && !name.startsWith(".") && '/' !in name && '\\' !in name)
         saveAll()
-        project=name;root.mkdirs();buffers.clear();tabs.clear();selected="";refresh()
+        project=name;root.mkdirs();buffers.clear();tabs.clear();selected="";preview="https://preview.invalid/index.html";revision++;refresh()
         getPreferences(MODE_PRIVATE).edit().putString("project",name).apply()
         files.firstOrNull{!it.second&&extension(it.first) in listOf("py","html","js","css","txt","md","json")}?.let{openFile(it.first)}
         screen="Files"
@@ -299,7 +299,7 @@ class MainActivity : ComponentActivity() {
                         Column(Modifier.weight(1f).verticalScroll(rememberScrollState())){
                             files.forEach{(path,isDir)->
                                 val depth=path.count{it=='/'}
-                                Row(Modifier.fillMaxWidth().clickable(enabled=!isDir){openFile(path)}.padding(start=14.dp+depth.coerceAtMost(8)*14.dp,end=12.dp,top=10.dp,bottom=10.dp),verticalAlignment=Alignment.CenterVertically){
+                                Row(Modifier.fillMaxWidth().clickable(enabled=!isDir){openFile(path)}.padding(start=(14+depth.coerceAtMost(8)*14).dp,end=12.dp,top=10.dp,bottom=10.dp),verticalAlignment=Alignment.CenterVertically){
                                     Text(if(isDir)"▸" else when(extension(path)){"py"->"PY";"html","htm"->"<>";"css"->"#";"js"->"JS";else->"·"},color=accent,fontSize=12.sp,modifier=Modifier.width(30.dp))
                                     Text(path.substringAfterLast('/'),fontSize=14.sp,color=if(path==selected)accent else foreground,modifier=Modifier.weight(1f),maxLines=1,overflow=TextOverflow.Ellipsis)
                                 }
