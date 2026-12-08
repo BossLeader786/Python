@@ -24,6 +24,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.NoteAdd
 import androidx.compose.material.icons.automirrored.outlined.Redo
 import androidx.compose.material.icons.automirrored.outlined.Undo
 import androidx.compose.material.icons.outlined.*
@@ -240,65 +241,68 @@ internal fun Studio(state: StudioState) {
 @Composable
 private fun EditorScreen(state: StudioState, openExplorer: () -> Unit) {
     val file = state.active
-    Column(Modifier.fillMaxSize().background(EditorBg)) {
-        Box(Modifier.fillMaxWidth().height(52.dp).background(Header)) {
-            Action(Icons.Outlined.Menu, "Explorer", modifier = Modifier.align(Alignment.CenterStart), size = 48, click = openExplorer)
-            Text(
-                file?.path?.substringAfterLast('/').orEmpty(),
-                Modifier.align(Alignment.Center).padding(start = 88.dp, end = 88.dp),
-                color = TextColor, fontWeight = FontWeight.Medium, fontSize = 16.sp,
-                maxLines = 1, overflow = TextOverflow.Ellipsis
-            )
-            Row(Modifier.align(Alignment.CenterEnd)) {
-                Action(Icons.Outlined.Search, "Find", file != null, click = { state.search = !state.search })
-                Action(Icons.Outlined.PlayArrow, "Run", file != null && !state.operating, Green, click = state::run)
+    BoxWithConstraints(Modifier.fillMaxSize().background(EditorBg)) {
+        val terminalHeight = (maxHeight * .42f).coerceAtMost(205.dp)
+        Column(Modifier.fillMaxSize()) {
+            Box(Modifier.fillMaxWidth().height(52.dp).background(Header)) {
+                Action(Icons.Outlined.Menu, "Explorer", modifier = Modifier.align(Alignment.CenterStart), size = 48, click = openExplorer)
+                Text(
+                    file?.path?.substringAfterLast('/').orEmpty(),
+                    Modifier.align(Alignment.Center).padding(start = 88.dp, end = 88.dp),
+                    color = TextColor, fontWeight = FontWeight.Medium, fontSize = 16.sp,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis
+                )
+                Row(Modifier.align(Alignment.CenterEnd)) {
+                    Action(Icons.Outlined.Search, "Find", file != null, click = { state.search = !state.search })
+                    Action(Icons.Outlined.PlayArrow, "Run", file != null && !state.operating, Green, click = state::run)
+                }
             }
-        }
-        HorizontalDivider(color = Line)
-        if (state.tabs.isNotEmpty()) Tabs(state)
-        if (state.maximized && state.terminal) {
-            Terminal(state, Modifier.weight(1f))
-        } else {
-            Box(Modifier.weight(1f).fillMaxWidth()) {
-                if (file != null) {
-                    AndroidView(
-                        factory = { FrameLayout(it) },
-                        modifier = Modifier.fillMaxSize(),
-                        update = { host ->
-                            if (host.getChildAt(0) !== file.view) {
-                                host.removeAllViews()
-                                (file.view.parent as? ViewGroup)?.removeView(file.view)
-                                host.addView(file.view, FrameLayout.LayoutParams(-1, -1))
-                            }
-                        },
-                        onRelease = { it.removeAllViews() }
-                    )
+            HorizontalDivider(color = Line)
+            if (state.tabs.isNotEmpty()) Tabs(state)
+            if (state.maximized && state.terminal) {
+                Terminal(state, Modifier.weight(1f))
+            } else {
+                Box(Modifier.weight(1f).fillMaxWidth()) {
+                    if (file != null) {
+                        AndroidView(
+                            factory = { FrameLayout(it) },
+                            modifier = Modifier.fillMaxSize(),
+                            update = { host ->
+                                if (host.getChildAt(0) !== file.view) {
+                                    host.removeAllViews()
+                                    (file.view.parent as? ViewGroup)?.removeView(file.view)
+                                    host.addView(file.view, FrameLayout.LayoutParams(-1, -1))
+                                }
+                            },
+                            onRelease = { it.removeAllViews() }
+                        )
+                    }
+                    if (file != null && state.search && !file.view.isReleased) {
+                        key(file) { Search(file) { state.search = false } }
+                    }
                 }
-                if (file != null && state.search && !file.view.isReleased) {
-                    key(file) { Search(file) { state.search = false } }
-                }
+                AnimatedVisibility(
+                    state.terminal, enter = expandVertically(tween(Motion), expandFrom = Alignment.Bottom),
+                    exit = shrinkVertically(tween(Motion), shrinkTowards = Alignment.Bottom)
+                ) { Terminal(state, Modifier.fillMaxWidth().height(terminalHeight)) }
             }
             AnimatedVisibility(
-                state.terminal, enter = expandVertically(tween(Motion), expandFrom = Alignment.Bottom),
+                state.miniTools && file != null && !state.maximized,
+                enter = expandVertically(tween(Motion), expandFrom = Alignment.Bottom),
                 exit = shrinkVertically(tween(Motion), shrinkTowards = Alignment.Bottom)
-            ) { Terminal(state, Modifier.fillMaxWidth().heightIn(min = 100.dp, max = 205.dp)) }
-        }
-        AnimatedVisibility(
-            state.miniTools && file != null && !state.maximized,
-            enter = expandVertically(tween(Motion), expandFrom = Alignment.Bottom),
-            exit = shrinkVertically(tween(Motion), shrinkTowards = Alignment.Bottom)
-        ) {
-            if (file != null) MiniTools(file) { state.miniTools = false }
-        }
-        HorizontalDivider(color = Line)
-        Row(Modifier.fillMaxWidth().height(45.dp).background(Header), horizontalArrangement = Arrangement.SpaceEvenly) {
-            Action(Icons.Outlined.Terminal, "Terminal", state.project.isNotEmpty(), if (state.terminal) Green else TextColor, click = state::toggleTerminal)
-            Action(Icons.Outlined.Code, "Coding tools", file != null && !state.maximized, if (state.miniTools) Green else TextColor) { state.miniTools = !state.miniTools }
-            Action(Icons.AutoMirrored.Outlined.Undo, "Undo", file != null && !state.maximized) { file?.view?.undo() }
-            Action(Icons.AutoMirrored.Outlined.Redo, "Redo", file != null && !state.maximized) { file?.view?.redo() }
-            Action(Icons.Outlined.ContentCopy, "Copy", file != null && !state.maximized) { file?.view?.copyText(false) }
-            Action(Icons.Outlined.ContentCut, "Cut", file != null && !state.maximized) { file?.view?.let { if (it.cursor.isSelected) it.cutText() } }
-            Action(Icons.Outlined.ContentPaste, "Paste", file != null && !state.maximized) { file?.view?.pasteText() }
+            ) {
+                if (file != null) MiniTools(file) { state.miniTools = false }
+            }
+            HorizontalDivider(color = Line)
+            Row(Modifier.fillMaxWidth().height(45.dp).background(Header), horizontalArrangement = Arrangement.SpaceEvenly) {
+                Action(Icons.Outlined.Terminal, "Terminal", state.project.isNotEmpty(), if (state.terminal) Green else TextColor, click = state::toggleTerminal)
+                Action(Icons.Outlined.Code, "Coding tools", file != null && !state.maximized, if (state.miniTools) Green else TextColor) { state.miniTools = !state.miniTools }
+                Action(Icons.AutoMirrored.Outlined.Undo, "Undo", file != null && !state.maximized) { file?.view?.undo() }
+                Action(Icons.AutoMirrored.Outlined.Redo, "Redo", file != null && !state.maximized) { file?.view?.redo() }
+                Action(Icons.Outlined.ContentCopy, "Copy", file != null && !state.maximized) { file?.view?.copyText(false) }
+                Action(Icons.Outlined.ContentCut, "Cut", file != null && !state.maximized) { file?.view?.let { if (it.cursor.isSelected) it.cutText() } }
+                Action(Icons.Outlined.ContentPaste, "Paste", file != null && !state.maximized) { file?.view?.pasteText() }
+            }
         }
     }
 }
@@ -367,7 +371,7 @@ private fun Search(file: EditorBuffer, close: () -> Unit) {
                 Row(Modifier.height(38.dp), verticalAlignment = Alignment.CenterVertically) {
                     Action(if (replacing) Icons.Outlined.ExpandMore else Icons.Outlined.ChevronRight, "Replace options", size = 28) { replacing = !replacing }
                     SearchInput(query, { query = it }, "Find", Modifier.weight(1f).focusRequester(requester))
-                    Text(if (query.isEmpty()) "" else if (count == 0) "0 matches" else "${(active + 1).coerceAtLeast(0)} of $count",
+                    Text(if (query.isEmpty()) "" else if (count == 0) "0 matches" else if (active < 0) "$count matches" else "${active + 1} of $count",
                         color = TextColor, fontSize = 11.sp, modifier = Modifier.padding(horizontal = 4.dp))
                     Action(Icons.Outlined.KeyboardArrowUp, "Previous match", count > 0, size = 31) { searcher.gotoPrevious() }
                     Action(Icons.Outlined.KeyboardArrowDown, "Next match", count > 0, size = 31) { searcher.gotoNext() }
@@ -499,7 +503,7 @@ private fun Explorer(
     Column(Modifier.fillMaxHeight().fillMaxWidth(.86f).background(Header)) {
         Row(Modifier.fillMaxWidth().height(52.dp).padding(start = 14.dp), verticalAlignment = Alignment.CenterVertically) {
             Text("Explorer", Modifier.weight(1f), color = TextColor, fontSize = 17.sp, fontWeight = FontWeight.Medium)
-            Action(Icons.Outlined.NoteAdd, "New file", state.project.isNotEmpty()) { create(false) }
+            Action(Icons.AutoMirrored.Outlined.NoteAdd, "New file", state.project.isNotEmpty()) { create(false) }
             Action(Icons.Outlined.CreateNewFolder, "New folder", state.project.isNotEmpty()) { create(true) }
         }
         HorizontalDivider(color = Line)

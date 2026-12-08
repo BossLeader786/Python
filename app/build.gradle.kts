@@ -35,6 +35,7 @@ android {
         }
     }
     buildTypes {
+        debug { applicationIdSuffix = ".debug" }
         release {
             isMinifyEnabled = false
             signingConfig = if (releaseKey != null) signingConfigs.getByName("production") else null

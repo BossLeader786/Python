@@ -122,10 +122,11 @@ internal fun WebPreview(server: PreviewServer, back: () -> Unit) {
                             val version = Regex("Chrome/[0-9.]+").find(WebSettings.getDefaultUserAgent(context))?.value ?: "Chrome"
                             "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) $version Safari/537.36"
                         } else WebSettings.getDefaultUserAgent(context)
-                        webView.settings.useWideViewPort = resolution.width == 0
-                        webView.settings.loadWithOverviewMode = desktop && resolution.width == 0
+                        val viewport = if (desktop && resolution.width == 0) Resolution.desktop else resolution
+                        webView.settings.useWideViewPort = viewport.width == 0
+                        webView.settings.loadWithOverviewMode = false
                         webView.setInitialScale(0)
-                        webView.loadUrl(server.url(resolution))
+                        webView.loadUrl(server.url(viewport))
                     }
                 },
                 onRelease = { it.stopLoading(); it.destroy() }

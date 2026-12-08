@@ -110,7 +110,7 @@ public class TermSession {
     }
     private FinishCallback mFinishCallback;
 
-    private boolean mIsRunning = false;
+    private volatile boolean mIsRunning = false;
     private Handler mMsgHandler = new Handler() {
         @Override
         public void handleMessage(Message msg) {
@@ -195,6 +195,7 @@ public class TermSession {
                     }
                 };
 
+                if (!mIsRunning) return;
                 // Drain anything in the queue from before we started
                 writeToOutput();
 
@@ -614,6 +615,7 @@ public class TermSession {
      */
     public void finish() {
         mIsRunning = false;
+        mReaderThread.interrupt();
         if (mEmulator != null) mEmulator.finish();
         if (mTranscriptScreen != null) {
             mTranscriptScreen.finish();

@@ -3,6 +3,7 @@ package com.bossleader.python
 import android.content.Context
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.bossleader.python.editor.EditorBuffer
@@ -12,6 +13,7 @@ import com.bossleader.python.preview.Resolution
 import com.bossleader.python.terminal.ShellEnvironment
 import com.bossleader.python.terminal.ShellSession
 import com.bossleader.python.workspace.Workspace
+import io.github.rosemoe.sora.widget.CodeEditor
 import io.github.rosemoe.sora.widget.EditorSearcher
 import kotlinx.coroutines.runBlocking
 import org.junit.After
@@ -32,7 +34,7 @@ class IdeDeviceTest {
     private lateinit var directory: File
 
     @Before fun before() {
-        directory = File(context.cacheDir, "test-${System.nanoTime()}")
+        directory = File(context.cacheDir.canonicalFile, "test-${System.nanoTime()}")
         assertTrue(directory.mkdir())
     }
 
@@ -91,6 +93,58 @@ class IdeDeviceTest {
     }
 
     private var editor: EditorBuffer? = null
+
+    @Test fun touchPlacesCaretAndEditsSurviveRecreation() {
+        val source = "print('touch here')\n"
+        val store = Workspace(context)
+        val name = store.initialize()
+        val testFile = "touch-test-${System.nanoTime()}.py"
+        val path = File(store.root(name), testFile)
+        store.write(path, source)
+        val previous = store.recent(name)
+        store.remember(name, listOf(testFile), testFile)
+        try {
+            ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+                fun getEditor(): CodeEditor? {
+                    var view: CodeEditor? = null
+                    scenario.onActivity { view = findEditor(it.window.decorView)?.takeIf { editor -> editor.width > 0 } }
+                    return view
+                }
+                await { getEditor() != null }
+                val editor = getEditor()!!
+                onMain {
+                    val column = 9
+                    val x = editor.getCharOffsetX(0, column) + .5f
+                    val y = editor.getCharOffsetY(0, column) - editor.rowHeight / 2f
+                    val now = android.os.SystemClock.uptimeMillis()
+                    for (action in listOf(android.view.MotionEvent.ACTION_DOWN, android.view.MotionEvent.ACTION_UP)) {
+                        val event = android.view.MotionEvent.obtain(now, now, action, x, y, 0)
+                        editor.dispatchTouchEvent(event)
+                        event.recycle()
+                    }
+                }
+                await { onMain { editor.hasFocus() && editor.cursor.leftColumn == 9 } }
+                onMain { editor.insertText("X", 1) }
+                scenario.recreate()
+                val expected = source.substring(0, 9) + "X" + source.substring(9)
+                await { getEditor()?.let { onMain { it.text.toString() == expected } } == true }
+                assertEquals(expected, store.read(path))
+            }
+        } finally {
+            path.delete()
+            store.remember(name, previous.first, previous.second)
+        }
+    }
+
+    private fun findEditor(view: android.view.View): CodeEditor? {
+        if (view is CodeEditor) return view
+        if (view is android.view.ViewGroup) {
+            for (index in 0 until view.childCount) {
+                findEditor(view.getChildAt(index))?.let { return it }
+            }
+        }
+        return null
+    }
 
     @Test fun shellExecutesCpythonWithInputAndInterrupt() = runBlocking {
         File(directory, "sample.py").writeText("print('RESULT', int(input('Enter value: ')) + 2)\n")

@@ -16,13 +16,13 @@ import java.util.zip.ZipOutputStream
 internal data class Entry(val path: String, val directory: Boolean)
 
 internal class Workspace(private val context: Context) {
-    val projects = File(context.filesDir, "workspaces")
+    val projects = File(context.filesDir.canonicalFile, "workspaces")
     private val history = context.getSharedPreferences("MainActivity", Context.MODE_PRIVATE)
     private val meta = context.getSharedPreferences("ide", Context.MODE_PRIVATE)
 
     fun initialize(): String {
         val starter = File(projects, "Workspace")
-        val old = File(context.filesDir, "projects")
+        val old = File(context.filesDir.canonicalFile, "projects")
         if (!meta.getBoolean("migratedProjects", false)) {
             starter.mkdirs()
             if (old.isDirectory) migrate(old, starter)

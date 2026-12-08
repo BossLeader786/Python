@@ -6,3 +6,4 @@ runtime/
 
 runtime-staging/
 .cxx/
+.kotlin/

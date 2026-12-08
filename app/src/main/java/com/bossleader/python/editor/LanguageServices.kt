@@ -3,6 +3,7 @@ package com.bossleader.python.editor
 import android.content.Context
 import android.os.Bundle
 import com.bossleader.python.workspace.Workspace
+import io.github.rosemoe.sora.lang.EmptyLanguage
 import io.github.rosemoe.sora.lang.Language
 import io.github.rosemoe.sora.lang.completion.CompletionItem
 import io.github.rosemoe.sora.lang.completion.CompletionItemKind
@@ -85,9 +86,9 @@ internal object LanguageServices {
 
     fun apply(editor: CodeEditor, type: SourceLanguage) {
         editor.colorScheme = colors()
-        type.scope?.let {
-            editor.setEditorLanguage(CompletionLanguage(TextMateLanguage.create(it, true), type))
-        }
+        editor.setEditorLanguage(type.scope?.let {
+            CompletionLanguage(TextMateLanguage.create(it, true), type)
+        } ?: EmptyLanguage())
     }
 
     val boilerplate = """

@@ -20,6 +20,7 @@ import kotlin.concurrent.thread
 
 internal data class Resolution(val title: String, val width: Int = 0, val height: Int = 0) {
     companion object {
+        val desktop = Resolution("Desktop viewport", 1280, 720)
         val options = listOf(
             Resolution("Default (Device)"),
             Resolution("1366 x 768 (Laptop)", 1366, 768),
@@ -113,7 +114,7 @@ internal class PreviewServer(private val root: File, val entry: String) : Closea
         }
         if (path == "$endpoint/viewport") {
             val parts = uri.rawQuery.orEmpty().split('&')
-            val size = Resolution.options.firstOrNull {
+            val size = (Resolution.options + Resolution.desktop).firstOrNull {
                 it.width > 0 && parts == listOf("width=${it.width}", "height=${it.height}")
             } ?: return output.reply("400 Bad Request")
             val bytes = frame(size).toByteArray()
