@@ -75,6 +75,18 @@ Java_com_bossleader_python_RunnerService_execute(JNIEnv* e, jobject self, jstrin
         cfg.install_signal_handlers = 0;
         cfg.write_bytecode = 0;
         PyStatus status = PyConfig_SetBytesString(&cfg, &cfg.home, h);
+        if (!PyStatus_Exception(status)) status = PyConfig_SetBytesString(&cfg, &cfg.program_name, "python");
+        if (!PyStatus_Exception(status)) {
+            std::string lib = std::string(h) + "/lib/python3.15";
+            cfg.module_search_paths_set = 1;
+            for (const auto& path : {lib, lib + "/lib-dynload"}) {
+                wchar_t* wide = Py_DecodeLocale(path.c_str(), nullptr);
+                if (!wide) { status = PyStatus_NoMemory(); break; }
+                status = PyWideStringList_Append(&cfg.module_search_paths, wide);
+                PyMem_RawFree(wide);
+                if (PyStatus_Exception(status)) break;
+            }
+        }
         if (!PyStatus_Exception(status)) status = Py_InitializeFromConfig(&cfg);
         if (PyStatus_Exception(status)) {
             std::string error = status.err_msg ? status.err_msg : "CPython initialization failed";
@@ -105,7 +117,7 @@ Java_com_bossleader_python_RunnerService_execute(JNIEnv* e, jobject self, jstrin
     if (!name) { Py_DECREF(globals); PyErr_Clear(); PyGILState_Release(gil); if(first) PyEval_SaveThread(); return 1; }
     PyDict_SetItemString(globals,"_filename",name); Py_DECREF(name);
     PyObject* result = PyRun_String(
-        "import sys, os, traceback, _android_console as _console\n"
+        "import sys, _android_console as _console\n"
         "class Output:\n"
         "    encoding = 'utf-8'\n"
         "    def write(self, s):\n"
@@ -119,7 +131,9 @@ Java_com_bossleader_python_RunnerService_execute(JNIEnv* e, jobject self, jstrin
         "    def isatty(self): return False\n"
         "sys.stdout = sys.stderr = Output()\n"
         "sys.stdin = Input()\n"
-        "sys.path[:0] = [os.path.dirname(_filename), os.getcwd(), os.path.join(os.getcwd(), '.packages'), os.path.join(sys.prefix, 'vendor')]\n"
+        "import os, traceback\n"
+        "if not hasattr(sys, '_android_original_path'): sys._android_original_path = sys.path[:]\n"
+        "sys.path[:] = [os.path.dirname(_filename), os.getcwd(), os.path.join(os.getcwd(), '.packages'), os.path.join(sys.prefix, 'vendor')] + sys._android_original_path\n"
         "sys.argv = [_filename]\n"
         "_exit = 0\n"
         "try:\n"

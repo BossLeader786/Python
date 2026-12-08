@@ -24,6 +24,7 @@ class RunnerService : Service() {
                     val path=msg.data.getString("path")
                     val command=msg.data.getString("command")
                     worker.execute {
+                        main.post { send(6,"Preparing runtime") }
                         var status = 1
                         try {
                             val home = File(filesDir, "python-3.15.2")
@@ -38,9 +39,11 @@ class RunnerService : Service() {
                             val entry=if(path!=null)File(workspace,path).canonicalFile else File(workspace,".terminal.py")
                             require(entry.path.startsWith(workspace.path+File.separator))
                             val code=if(command==null) entry.readText() else terminalCode(command)
+                            main.post { send(6,"Loading CPython") }
                             System.loadLibrary("python_bridge")
+                            main.post { send(6,"Running") }
                             status=execute(home.absolutePath,workspace.absolutePath,entry.absolutePath,code.toByteArray())
-                        } catch (t: Throwable) { writeOutput(("Runtime error: " + t.message + "\n").toByteArray()) }
+                        } catch (t: Throwable) { writeOutput(("Runtime error: " + t.javaClass.simpleName + ": " + t.message + "\n").toByteArray()) }
                         main.post { running = false; send(3, status.toString()) }
                     }
                 }
@@ -60,7 +63,7 @@ class RunnerService : Service() {
     }
     fun writeOutput(bytes: ByteArray) {
         val value = bytes.toString(Charsets.UTF_8)
-        main.post { send(2,value) }
+        value.chunked(16000).forEach { part -> main.post { send(2,part) } }
     }
     fun readInput(): ByteArray {
         main.post { send(5,"") }

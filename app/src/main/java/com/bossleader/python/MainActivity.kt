@@ -26,6 +26,8 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.LocalFocusManager
 
 import android.net.Uri
 import android.provider.OpenableColumns
@@ -92,32 +94,87 @@ class MainActivity : ComponentActivity() {
     private var busy by mutableStateOf(false)
     private var ready by mutableStateOf(false)
     private var waiting by mutableStateOf(false)
+    private var terminalOpen by mutableStateOf(false)
+    private var runtimeStatus by mutableStateOf("Idle")
     private var preview by mutableStateOf("https://preview.invalid/index.html")
     private var revision by mutableIntStateOf(0)
     private var runner:Messenger?=null
-    private var bound=false
+    private var connection:ServiceConnection?=null
+    private var pending:Bundle?=null
+    private val handler=Handler(Looper.getMainLooper())
+    private var connectionTimeout:Runnable?=null
+    private var stopping=false
     private val replies=Messenger(object:Handler(Looper.getMainLooper()) {
         override fun handleMessage(msg:Message) {
             val value=msg.data.getString("text").orEmpty()
             when(msg.what) {
                 2 -> append(value)
-                3 -> { busy=false;waiting=false;append("\n[Exit code $value]\n"); refresh();ready=false;send(4) }
-                5 -> waiting=true
+                3 -> { busy=false;waiting=false;stopping=false;runtimeStatus=if(value=="0")"Finished" else "Exit $value";append("\n[Exit code $value]\n");refresh() }
+                5 -> {waiting=true;terminalOpen=true}
+                6 -> runtimeStatus=value
             }
         }
     })
-    private val connection=object:ServiceConnection {
-        override fun onServiceConnected(name:ComponentName?,binder:IBinder?) { runner=Messenger(binder);ready=true }
-        override fun onServiceDisconnected(name:ComponentName?) {
-            runner=null;ready=false
-            if(busy) append("\n[Process stopped]\n")
-            busy=false;waiting=false
-        }
-    }
     private fun append(s:String) { output=(output+s).takeLast(150000) }
+    private fun clearTimeout() {
+        connectionTimeout?.let{handler.removeCallbacks(it)}
+        connectionTimeout=null
+    }
+    private fun disconnect() {
+        clearTimeout()
+        val old=connection
+        connection=null;runner=null;ready=false
+        if(old!=null)try{unbindService(old)}catch(_:IllegalArgumentException){}
+    }
+    private fun runtimeLost(message:String) {
+        val wasStopping=stopping
+        disconnect();pending=null;busy=false;waiting=false;stopping=false
+        runtimeStatus=if(wasStopping)"Stopped" else "Disconnected"
+        append("\n"+message+"\n")
+    }
+    private fun dispatch() {
+        val data=pending?:return
+        pending=null;runtimeStatus="Starting";send(1,data)
+    }
+    private fun connectForRun() {
+        if(ready&&runner?.binder?.isBinderAlive==true){dispatch();return}
+        disconnect()
+        runtimeStatus="Connecting"
+        val current=object:ServiceConnection {
+            override fun onServiceConnected(name:ComponentName?,binder:IBinder?) {
+                if(connection!==this)return
+                clearTimeout()
+                if(binder==null){runtimeLost("Python service returned no binder. Tap Run to retry.");return}
+                runner=Messenger(binder);ready=true;dispatch()
+            }
+            override fun onServiceDisconnected(name:ComponentName?) {
+                if(connection===this)runtimeLost(if(stopping)"[Stopped]" else "[Python process disconnected. Tap Run to reconnect.]")
+            }
+            override fun onBindingDied(name:ComponentName?) {
+                if(connection===this)runtimeLost("[Python service binding died. Tap Run to reconnect.]")
+            }
+            override fun onNullBinding(name:ComponentName?) {
+                if(connection===this)runtimeLost("[Python service could not start. Tap Run to retry.]")
+            }
+        }
+        connection=current
+        try{
+            if(!bindService(Intent(this,RunnerService::class.java),current,BIND_AUTO_CREATE)){
+                runtimeLost("[Could not bind Python service. Tap Run to retry.]");return
+            }
+            val timeout=Runnable{if(connection===current&&!ready)runtimeLost("[Python service connection timed out. Tap Run to retry.]")}
+            connectionTimeout=timeout;handler.postDelayed(timeout,20000)
+        }catch(t:Exception){runtimeLost("[Connection error: "+t.message+"]")}
+    }
     private fun send(what:Int,data:Bundle=Bundle()) {
-        try { runner?.send(Message.obtain(null,what).apply { replyTo=replies;this.data=data }) ?: error("Runtime not connected") }
-        catch(t:Exception) { busy=false;waiting=false;append("\n"+t.message+"\n") }
+        try{runner?.send(Message.obtain(null,what).apply{replyTo=replies;this.data=data})?:error("Service is not connected")}
+        catch(t:Exception){runtimeLost("[Python service error: "+t.message+". Tap Run to retry.]")}
+    }
+    private fun stopRun() {
+        if(!busy)return
+        if(!ready){runtimeLost("[Stopped]");return}
+        stopping=true;runtimeStatus="Stopping";send(4)
+        handler.postDelayed({if(stopping)runtimeLost("[Stopped; connection reset]")},3000)
     }
     private fun safeFile(path:String):File {
         require(path.isNotBlank() && !path.startsWith("/") && !path.contains('\\') && path.split('/').none{it.isBlank()||it=="."||it==".."||it.startsWith(".")}) { "Invalid relative path" }
@@ -142,7 +199,7 @@ class MainActivity : ComponentActivity() {
             if(path !in buffers) buffers[path]=TextFieldValue(f.readText())
             if(path !in tabs) tabs.add(path)
             selected=path;screen="Editor"
-        }catch(t:Exception){append(t.message.orEmpty()+"\n");screen="Terminal"}
+        }catch(t:Exception){append(t.message.orEmpty()+"\n");screen="Editor";terminalOpen=true}
     }
     private fun changeProject(name:String) {
         if(busy)return
@@ -161,33 +218,34 @@ class MainActivity : ComponentActivity() {
         if(!folder)openFile(path)
     }
     private fun start(path:String?,command:String?=null) {
-        if(!ready||busy){append("[Runtime unavailable or already running]\n");return}
+        if(busy)return
         try{
             saveAll()
             if(path!=null) require(safeFile(path).isFile){"Python file not found"}
-            busy=true;waiting=false;screen="Terminal"
-            send(1,Bundle().apply{putString("project",project);putString("path",path);putString("command",command)})
+            busy=true;waiting=false;terminalOpen=true;screen="Editor"
+            pending=Bundle().apply{putString("project",project);putString("path",path);putString("command",command)}
+            connectForRun()
         }catch(t:Exception){busy=false;append(t.message.orEmpty()+"\n")}
     }
     private fun showStatic(path:String) {
         try{saveAll();require(safeFile(path).isFile);preview="https://preview.invalid/"+path.split('/').joinToString("/"){Uri.encode(it)};revision++;screen="Preview"}
-        catch(t:Exception){append(t.message.orEmpty()+"\n");screen="Terminal"}
+        catch(t:Exception){append(t.message.orEmpty()+"\n");screen="Editor";terminalOpen=true}
     }
     private fun runSelected() {
         when(extension(selected)) {
-            "py" -> {append("$ python $selected\n");start(selected)}
+            "py" -> {if(!busy){output="";append("$ python $selected\n");start(selected)}}
             "html","htm" -> showStatic(selected)
             "css","js","mjs" -> {
                 val entry=files.firstOrNull{!it.second&&it.first=="index.html"}?:files.firstOrNull{!it.second&&extension(it.first) in listOf("html","htm")}
-                if(entry!=null)showStatic(entry.first)else{append("Create an HTML entry file to preview CSS/JS.\n");screen="Terminal"}
+                if(entry!=null)showStatic(entry.first)else{append("Create an HTML entry file to preview CSS/JS.\n");screen="Editor";terminalOpen=true}
             }
-            else -> {append("Select a .py or .html file to run.\n");screen="Terminal"}
+            else -> {append("Select a .py or .html file to run.\n");screen="Editor";terminalOpen=true}
         }
     }
     private fun terminal(raw:String) {
         val cmd=raw.trim()
+        if(waiting){append(raw+"\n");send(2,Bundle().apply{putString("input",raw)});waiting=false;return}
         if(cmd.isEmpty())return
-        if(waiting){append(cmd+"\n");send(2,Bundle().apply{putString("input",raw)});waiting=false;return}
         if(cmd=="clear"){output="";return}
         append("$ "+cmd+"\n")
         when {
@@ -216,11 +274,10 @@ class MainActivity : ComponentActivity() {
         }
         refresh()
         files.firstOrNull{!it.second&&it.first.endsWith(".py")}?.let{openFile(it.first)}
-        bound=bindService(Intent(this,RunnerService::class.java),connection,BIND_AUTO_CREATE)
         setContent{Studio()}
     }
     override fun onStop(){try{saveAll()}catch(_:Exception){};super.onStop()}
-    override fun onDestroy(){if(bound)unbindService(connection);super.onDestroy()}
+    override fun onDestroy(){if(busy&&ready)send(4);disconnect();handler.removeCallbacksAndMessages(null);super.onDestroy()}
     private fun importFile(uri:Uri) {
         try {
             val name=contentResolver.query(uri,arrayOf(OpenableColumns.DISPLAY_NAME),null,null,null)?.use{if(it.moveToFirst())it.getString(0)else null} ?: "imported.txt"
@@ -229,7 +286,7 @@ class MainActivity : ComponentActivity() {
             val bytes=contentResolver.openInputStream(uri)?.use{it.readNBytesCompat(2_000_001)}?:error("Cannot read file")
             require(bytes.size<=2_000_000){"File larger than 2 MB"}
             f.writeBytes(bytes);refresh();openFile(name)
-        }catch(t:Exception){append(t.message.orEmpty()+"\n");screen="Terminal"}
+        }catch(t:Exception){append(t.message.orEmpty()+"\n");screen="Editor";terminalOpen=true}
     }
     private fun importFolder(uri:Uri) {
         if(busy)return
@@ -265,6 +322,8 @@ class MainActivity : ComponentActivity() {
         var error by remember{mutableStateOf("")}
         var menu by remember{mutableStateOf(false)}
         var command by remember{mutableStateOf("")}
+        val keyboard=LocalSoftwareKeyboardController.current
+        val focus=LocalFocusManager.current
         var address by remember(preview){mutableStateOf(if(preview.startsWith("http://"))preview else "http://127.0.0.1:5000")}
         val open=rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()){it?.let(::importFile)}
         val folder=rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()){it?.let(::importFolder)}
@@ -276,8 +335,8 @@ class MainActivity : ComponentActivity() {
                 Row(Modifier.fillMaxWidth().height(52.dp).padding(horizontal=10.dp),verticalAlignment=Alignment.CenterVertically){
                     Column(Modifier.weight(1f)){Text("Python",fontSize=18.sp,fontWeight=FontWeight.SemiBold);Text(project,fontSize=11.sp,color=muted,maxLines=1,overflow=TextOverflow.Ellipsis)}
                     TextButton(onClick={saveOne()},enabled=selected.isNotEmpty()){Text("Save")}
-                    TextButton(onClick={runSelected()},enabled=selected.isNotEmpty()&&!busy){Text("▶ Run",color=accent)}
-                    TextButton(onClick={send(4)},enabled=busy){Text("■ Stop")}
+                    TextButton(onClick={focus.clearFocus();keyboard?.hide();runSelected()},enabled=selected.isNotEmpty()&&!busy){Text("▶ Run",color=accent)}
+                    TextButton(onClick={stopRun()},enabled=busy){Text("■ Stop")}
                     Box{TextButton(onClick={menu=true}){Text("⋮",fontSize=20.sp)}
                         DropdownMenu(expanded=menu,onDismissRequest={menu=false}){
                             DropdownMenuItem(text={Text("New project")},enabled=!busy,onClick={menu=false;dialog="Project";value="";error=""})
@@ -320,7 +379,9 @@ class MainActivity : ComponentActivity() {
                             val path=selected
                             val current=buffers[path]?:TextFieldValue("")
                             val scroll=rememberScrollState()
-                            Row(Modifier.weight(1f).fillMaxWidth().verticalScroll(scroll).padding(top=10.dp,bottom=12.dp)){
+                            BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()){
+                            val editorHeight=(maxHeight-22.dp).coerceAtLeast(0.dp)
+                            Row(Modifier.fillMaxSize().verticalScroll(scroll).padding(top=10.dp,bottom=12.dp)){
                                 Text((1..(current.text.count{it=='\n'}+1)).joinToString("\n"),style=monospace.copy(color=muted),modifier=Modifier.padding(horizontal=10.dp))
                                 BasicTextField(value=current,onValueChange={next->
                                     val before=current.text
@@ -330,7 +391,8 @@ class MainActivity : ComponentActivity() {
                                         val indent=previous.takeWhile{it==' '||it=='\t'}+if(previous.trimEnd().endsWith(":")&&language(path)=="Python")"    " else ""
                                         buffers[path]=next.copy(text=next.text.substring(0,pos)+indent+next.text.substring(pos),selection=TextRange(pos+indent.length))
                                     }else buffers[path]=next
-                                },modifier=Modifier.weight(1f).padding(end=10.dp),textStyle=monospace,cursorBrush=SolidColor(accent),visualTransformation=remember(path){highlighter(path)})
+                                },modifier=Modifier.weight(1f).heightIn(min=editorHeight).padding(end=10.dp),textStyle=monospace,cursorBrush=SolidColor(accent),visualTransformation=remember(path){highlighter(path)},decorationBox={inner->Box(Modifier.fillMaxWidth().heightIn(min=editorHeight)){inner()}})
+                            }
                             }
                             Row(Modifier.fillMaxWidth().background(surface).horizontalScroll(rememberScrollState())){
                                 listOf("Tab" to "    ","(" to "(",")" to ")","[" to "[","]" to "]","{" to "{","}" to "}","<" to "<",">" to ">","=" to "=",":" to ":","/" to "/","\"" to "\"","'" to "'").forEach{(label,insert)->
@@ -341,22 +403,6 @@ class MainActivity : ComponentActivity() {
                                 }
                             }
                             Text(language(path)+"  •  "+path,Modifier.padding(6.dp),color=muted,fontSize=11.sp,maxLines=1)
-                        }
-                    }
-                    "Terminal" -> Column(Modifier.weight(1f).fillMaxWidth()){
-                        Row(Modifier.fillMaxWidth().padding(horizontal=10.dp),verticalAlignment=Alignment.CenterVertically){
-                            Text(if(busy)"● Running" else if(ready)"● CPython 3.15.2" else "Connecting",Modifier.weight(1f),color=muted,fontSize=12.sp)
-                            TextButton(onClick={output=""}){Text("Clear")}
-                        }
-                        val scroll=rememberScrollState()
-                        LaunchedEffect(output){scroll.scrollTo(scroll.maxValue)}
-                        Box(Modifier.weight(1f).fillMaxWidth().verticalScroll(scroll).padding(12.dp)){
-                            SelectionContainer{Text(output.ifEmpty{"Python terminal\nType help for commands."},style=monospace.copy(fontSize=13.sp))}
-                        }
-                        Row(Modifier.fillMaxWidth().background(surface).padding(8.dp),verticalAlignment=Alignment.CenterVertically){
-                            Text(if(waiting)">" else "$",color=accent,modifier=Modifier.padding(8.dp))
-                            BasicTextField(value=command,onValueChange={command=it},modifier=Modifier.weight(1f),singleLine=true,textStyle=monospace,cursorBrush=SolidColor(accent))
-                            TextButton(onClick={val c=command;command="";terminal(c)},enabled=!busy||waiting){Text(if(waiting)"Send" else "Enter")}
                         }
                     }
                     else -> Column(Modifier.weight(1f).fillMaxWidth()){
@@ -373,9 +419,31 @@ class MainActivity : ComponentActivity() {
                         }
                     }
                 }
+                if(screen=="Editor"){
+                    HorizontalDivider(color=surface)
+                    Row(Modifier.fillMaxWidth().background(surface).height(38.dp).padding(horizontal=10.dp),verticalAlignment=Alignment.CenterVertically){
+                        Text(if(terminalOpen)"⌄  Terminal" else "›  Terminal",Modifier.weight(1f).clickable{terminalOpen=!terminalOpen},fontSize=13.sp,color=foreground)
+                        Text(runtimeStatus,fontSize=11.sp,color=muted)
+                        TextButton(onClick={output=""}){Text("Clear",fontSize=12.sp)}
+                    }
+                    if(terminalOpen){
+                        Box(Modifier.fillMaxWidth().weight(0.35f).padding(10.dp)){
+                            val scroll=rememberScrollState()
+                            Column(Modifier.fillMaxSize().verticalScroll(scroll)){
+                                LaunchedEffect(output){scroll.scrollTo(scroll.maxValue)}
+                                SelectionContainer{Text(output.ifEmpty{"Run your code to see the output here."},style=monospace.copy(fontSize=13.sp))}
+                            }
+                        }
+                        Row(Modifier.fillMaxWidth().background(surface).padding(horizontal=8.dp,vertical=2.dp),verticalAlignment=Alignment.CenterVertically){
+                            Text(if(waiting)">" else "$",color=accent,modifier=Modifier.padding(8.dp))
+                            BasicTextField(value=command,onValueChange={command=it},modifier=Modifier.weight(1f).heightIn(min=30.dp),singleLine=true,textStyle=monospace,cursorBrush=SolidColor(accent))
+                            TextButton(onClick={val c=command;command="";terminal(c)},enabled=!busy||waiting){Text(if(waiting)"Send" else "Enter")}
+                        }
+                    }
+                }
                 HorizontalDivider(color=surface)
                 Row(Modifier.fillMaxWidth().height(48.dp),verticalAlignment=Alignment.CenterVertically){
-                    listOf("Files","Editor","Terminal","Preview").forEach{s->
+                    listOf("Files","Editor","Preview").forEach{s->
                         Column(Modifier.weight(1f).fillMaxHeight().clickable{screen=s},horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.Center){
                             Text(s,color=if(screen==s)accent else muted,fontSize=13.sp,fontWeight=if(screen==s)FontWeight.SemiBold else FontWeight.Normal)
                             Spacer(Modifier.height(4.dp));Box(Modifier.width(18.dp).height(2.dp).background(if(screen==s)accent else Color.Transparent))

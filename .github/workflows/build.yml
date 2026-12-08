@@ -35,5 +35,5 @@ jobs:
           cp app/build/outputs/apk/release/app-release.apk Python.apk
           "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --verbose Python.apk
           sha256sum Python.apk > Python.apk.sha256
-          tag="v1.1.0-build-${GITHUB_RUN_NUMBER}"
-          gh release create "$tag" Python.apk Python.apk.sha256 --target "$GITHUB_SHA" --title "Python 1.1.0 (build ${GITHUB_RUN_NUMBER})" --notes "ARM64 IDE preview: project tabs, HTML/CSS/JS and embedded Python/pip. Test-signed APK; on-device testing pending."
+          tag="v1.1.1-build-${GITHUB_RUN_NUMBER}"
+          gh release create "$tag" Python.apk Python.apk.sha256 --target "$GITHUB_SHA" --title "Python 1.1.1 (build ${GITHUB_RUN_NUMBER})" --notes "ARM64 IDE preview: project tabs, HTML/CSS/JS and embedded Python/pip. Test-signed APK; on-device testing pending."
